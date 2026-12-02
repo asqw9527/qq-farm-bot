@@ -2646,5 +2646,13 @@
     "param": 1040307,
     "show_guarantee": null,
     "sort": 20037
+  },
+  {
+    "id": 4053301,
+    "type": "普通果实",
+    "illustrated_type": "普通图鉴",
+    "param": 40533,
+    "show_guarantee": null,
+    "sort": 30040
   }
 ]

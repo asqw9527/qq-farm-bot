@@ -3,19 +3,22 @@ import { NTab } from 'naive-ui/es/tabs'
 import { ref, watch } from 'vue'
 import BagPanel from '@/components/BagPanel.vue'
 import FarmPanel from '@/components/FarmPanel.vue'
+import GiftCodeRedeemPanel from '@/components/GiftCodeRedeemPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import PetPanel from '@/components/PetPanel.vue'
 import TaskPanel from '@/components/TaskPanel.vue'
 
-type PersonalTab = 'farm' | 'pet' | 'bag' | 'task'
+type PersonalTab = 'farm' | 'pet' | 'bag' | 'task' | 'giftcode'
 
 const currentTab = ref<PersonalTab>('farm')
 
+// 口令兑换属于账号而非某个游戏场景，与个人页其它分区并列即可。
 const tabPanels: Record<PersonalTab, any> = {
   farm: FarmPanel,
   pet: PetPanel,
   bag: BagPanel,
   task: TaskPanel,
+  giftcode: GiftCodeRedeemPanel,
 }
 
 const visitedTabs = ref<PersonalTab[]>(['farm'])
@@ -40,6 +43,9 @@ watch(currentTab, (tab) => {
       </NTab>
       <NTab name="task">
         <span class="inline-flex items-center gap-2"><span class="i-carbon-task" />我的任务</span>
+      </NTab>
+      <NTab name="giftcode">
+        <span class="inline-flex items-center gap-2"><span class="i-carbon-gift" />口令兑换</span>
       </NTab>
     </PageTabs>
 

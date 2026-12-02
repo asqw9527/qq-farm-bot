@@ -17,6 +17,7 @@ interface DataProviderOptions {
     broadcastConfigToWorkers: (accountId?: string) => void;
     buildConfigSnapshotForAccount: (accountId: string) => any;
     broadcastGameConfigReload?: () => void;
+    reloadAllGameConfigs?: () => Promise<{ reloadedWorkers: number; totalWorkers: number }>;
     startWorker: (account: any, optionsOrSessionId?: { keepReconnectPlan?: boolean; skipCodeRefresh?: boolean } | string) => boolean | Promise<boolean>;
     // 会话托管模式下注入的是 stopAccountWorker(account)，非托管模式内部按 account.id 处理。
     stopWorker: (account: any) => void | Promise<void>;
@@ -222,6 +223,10 @@ function createDataProvider(options: DataProviderOptions) {
         giftQixiSachet: (accountRef: string, friendGid: unknown, messageTextId: unknown = 15) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'giftQixiSachet', friendGid, messageTextId)
         ),
+        // 口令 / 礼包码兑换（单账号）。多账号批量在 admin 路由层串行调度。
+        redeemGiftCode: (accountRef: string, code: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code)
+        ),
         exchangeWeatherCollectorBottle: (accountRef: string) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'exchangeWeatherCollectorBottle')
         ),
@@ -273,6 +278,12 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         refreshYishuHuanfuQuote: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'refreshYishuHuanfuQuote'),
         shareYishuHuanfuShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'shareYishuHuanfuShop'),
+        forgetYishuHuanfuShareKey: (accountRef: string, gid: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'forgetYishuHuanfuShareKey', gid)
+        ),
+        importYishuHuanfuShareKey: (accountRef: string, gid: unknown, text: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'importYishuHuanfuShareKey', gid, text)
+        ),
         getPropsShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getPropsShop'),
         purchaseProps: (accountRef: string, goodsId: unknown, count: unknown, expectedOffer: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseProps', goodsId, count, expectedOffer)
@@ -425,6 +436,25 @@ function createDataProvider(options: DataProviderOptions) {
 
         broadcastGameConfigReload: () => {
             if (typeof broadcastGameConfigReloadOpt === 'function') broadcastGameConfigReloadOpt();
+        },
+
+        /**
+         * 官方资源热同步写完覆盖层后调用：主进程先重载自己的配置，
+         * 再把 reload_config 广播给所有 Worker，返回重载到的 Worker 数。
+         */
+        reloadAllGameConfigs: async () => {
+            const { loadConfigs } = require('../config/gameConfig');
+            loadConfigs();
+            // 藏品相关的表由 collections 模块单独缓存，不跟着 loadConfigs 走，得单独刷一次。
+            try {
+                const { reloadCollectionsConfigs } = require('../services/collections');
+                reloadCollectionsConfigs();
+            } catch {
+                // 藏品模块不可用（例如裁剪部署）时不影响主配置重载
+            }
+            const totalWorkers = Object.keys(workers).length;
+            if (typeof broadcastGameConfigReloadOpt === 'function') broadcastGameConfigReloadOpt();
+            return { reloadedWorkers: totalWorkers, totalWorkers };
         },
 
         setRuntimeAccountName: (accountRef: string, accountName: string) => {

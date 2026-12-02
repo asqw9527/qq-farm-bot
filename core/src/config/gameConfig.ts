@@ -9,7 +9,7 @@ export {};
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { getResourcePath } = require('./runtime-paths');
+const { getResourcePath, getGameConfigOverlayDir, resolveGameConfigFile } = require('./runtime-paths');
 const { isSellConditionSatisfied } = require('./sell-conditions');
 
 interface RoleLevelItem {
@@ -172,15 +172,24 @@ function getLandCoordinateKey(gridX: number, gridY: number): string {
     return `${gridX},${gridY}`;
 }
 
+/** 扫描目录里的 <数字>.png，收集图片 id；覆盖层常常是空的，不存在就跳过。 */
+function scanPngIds(dir: string, target: Set<number>): void {
+    if (!dir || !fs.existsSync(dir)) return;
+    for (const filename of fs.readdirSync(dir)) {
+        if (/^[1-9]\d*\.png$/i.test(filename)) target.add(Number(filename.slice(0, -4)));
+    }
+}
+
 /**
  * 加载配置文件
  */
 function loadConfigs(): void {
     const configDir = getResourcePath('gameConfig');
+    const overlayDir = getGameConfigOverlayDir();
 
     // 加载等级经验配置
     try {
-        const roleLevelPath = path.join(configDir, 'RoleLevel.json');
+        const roleLevelPath = resolveGameConfigFile('RoleLevel.json');
         if (fs.existsSync(roleLevelPath)) {
             roleLevelConfig = JSON.parse(fs.readFileSync(roleLevelPath, 'utf8'));
             levelExpTable = [];
@@ -195,7 +204,7 @@ function loadConfigs(): void {
 
     // 加载植物配置
     try {
-        const plantPath = path.join(configDir, 'Plant.json');
+        const plantPath = resolveGameConfigFile('Plant.json');
         if (fs.existsSync(plantPath)) {
             plantConfig = JSON.parse(fs.readFileSync(plantPath, 'utf8'));
             plantMap.clear();
@@ -218,7 +227,7 @@ function loadConfigs(): void {
 
     // 加载物品配置（含种子/果实价格）
     try {
-        const itemInfoPath = path.join(configDir, 'ItemInfo.json');
+        const itemInfoPath = resolveGameConfigFile('ItemInfo.json');
         if (fs.existsSync(itemInfoPath)) {
             itemInfoConfig = JSON.parse(fs.readFileSync(itemInfoPath, 'utf8'));
             itemInfoMap.clear();
@@ -245,7 +254,7 @@ function loadConfigs(): void {
 
     // 加载土地网格配置（多格作物布局）
     try {
-        const landPath = path.join(configDir, 'Land.json');
+        const landPath = resolveGameConfigFile('Land.json');
         if (fs.existsSync(landPath)) {
             landConfig = JSON.parse(fs.readFileSync(landPath, 'utf8'));
             landConfigMap.clear();
@@ -265,7 +274,7 @@ function loadConfigs(): void {
     }
 
     try {
-        const mutantPath = path.join(configDir, 'MutantEffect.json');
+        const mutantPath = resolveGameConfigFile('MutantEffect.json');
         if (fs.existsSync(mutantPath)) {
             mutantEffectConfig = JSON.parse(fs.readFileSync(mutantPath, 'utf8'));
             mutantEffectMap.clear();
@@ -281,7 +290,7 @@ function loadConfigs(): void {
     }
 
     try {
-        const illustratedPath = path.join(configDir, 'Illustrated.json');
+        const illustratedPath = resolveGameConfigFile('Illustrated.json');
         if (fs.existsSync(illustratedPath)) {
             illustratedConfig = JSON.parse(fs.readFileSync(illustratedPath, 'utf8'));
             illustratedItemMap.clear();
@@ -295,8 +304,25 @@ function loadConfigs(): void {
         console.warn('[配置] 加载 Illustrated.json 失败:', e.message);
     }
 
+    // 加载商品配置（支持运行时覆盖层更新）。内置表是静态 import，覆盖层有新版时以覆盖层为准。
     try {
-        const buffPath = path.join(configDir, 'BuffCfg.json');
+        const goodsPath = resolveGameConfigFile('Goods.json');
+        if (fs.existsSync(goodsPath)) {
+            const goodsList = JSON.parse(fs.readFileSync(goodsPath, 'utf8'));
+            if (Array.isArray(goodsList)) {
+                shopGoodsMap.clear();
+                for (const goods of goodsList) {
+                    const gid = Number(goods && goods.id) || 0;
+                    if (gid > 0) shopGoodsMap.set(gid, goods);
+                }
+            }
+        }
+    } catch (e: any) {
+        console.warn('[配置] 加载 Goods.json 失败:', e.message);
+    }
+
+    try {
+        const buffPath = resolveGameConfigFile('BuffCfg.json');
         if (fs.existsSync(buffPath)) {
             buffConfig = JSON.parse(fs.readFileSync(buffPath, 'utf8'));
             buffConfigMap.clear();
@@ -315,10 +341,9 @@ function loadConfigs(): void {
     iconImageIds.clear();
     assetImageIds.clear();
     try {
-        const imageDir = path.join(configDir, 'seed_images_named', 'seed_images');
-        for (const filename of fs.readdirSync(imageDir)) {
-            if (/^[1-9]\d*\.png$/.test(filename)) itemImageIds.add(Number(filename.slice(0, -4)));
-        }
+        // 覆盖层与内置目录都要扫：热同步新版本图标只会写进覆盖层。
+        scanPngIds(path.join(configDir, 'seed_images_named', 'seed_images'), itemImageIds);
+        scanPngIds(path.join(overlayDir, 'seed_images_named', 'seed_images'), itemImageIds);
         for (const item of itemInfoMap.values()) {
             if (!itemImageIds.has(item.id)) continue;
             const icon = getItemImageKey(item, 'icon_res');
@@ -729,8 +754,31 @@ function getMutantDisplayPlantId(plantId: number | string, mutantIds: Array<numb
 // 启动时加载配置
 loadConfigs();
 
+/**
+ * 当前生效的配置规模，供「官方资源热同步」面板展示同步前后的差异。
+ * 口径与 loadConfigs 一致：读的是覆盖层优先后真正进内存的那份。
+ */
+function getGameConfigStats() {
+    const mutantImages = new Set<number>();
+    scanPngIds(path.join(getResourcePath('gameConfig'), 'seed_images_named', 'mutant'), mutantImages);
+    scanPngIds(path.join(getGameConfigOverlayDir(), 'seed_images_named', 'mutant'), mutantImages);
+    return {
+        plants: plantMap.size,
+        items: itemInfoMap.size,
+        seeds: seedItemMap.size,
+        fruits: getAllFruits().length,
+        illustrated: illustratedItemMap.size,
+        mutants: mutantEffectMap.size,
+        buffs: buffConfigMap.size,
+        goods: shopGoodsMap.size,
+        images: itemImageIds.size,
+        mutantImages: mutantImages.size,
+    };
+}
+
 module.exports = {
     loadConfigs,
+    getGameConfigStats,
     getAllPlants,
     getAllSeeds,
     // 等级经验

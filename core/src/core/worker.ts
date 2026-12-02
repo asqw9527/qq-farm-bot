@@ -631,6 +631,12 @@ onMasterMessage(async (msg: any) => {
             applyRuntimeConfig(msg.config || {}, true);
         } else if (msg.type === 'reload_config') {
             if (typeof loadConfigs === 'function') loadConfigs();
+            // 藏品表由 collections 模块单独缓存，不跟着 loadConfigs 走（热同步会更新它们）。
+            try {
+                require('../services/collections').reloadCollectionsConfigs();
+            } catch {
+                // 藏品模块不可用时只重载主配置
+            }
         }
     } catch (e: any) {
         sendToMaster({
@@ -1203,6 +1209,9 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'giftQixiSachet':
                     result = await require('../services/activity-center').giftQixiSachet(args[0], args[1]);
                     break;
+                case 'redeemGiftCode':
+                    result = await require('../services/giftcode').redeemGiftCode(args[0]);
+                    break;
                 case 'exchangeWeatherCollectorBottle':
                     result = await require('../services/activity-center').exchangeWeatherCollectorBottle();
                     break;
@@ -1283,6 +1292,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'shareYishuHuanfuShop':
                     result = await require('../services/activity-center').shareYishuHuanfuShop();
+                    break;
+                case 'importYishuHuanfuShareKey':
+                    result = await require('../services/activity-center').importYishuHuanfuShareKey(args[0], args[1]);
+                    break;
+                case 'forgetYishuHuanfuShareKey':
+                    result = await require('../services/activity-center').forgetYishuHuanfuShareKey(args[0]);
                     break;
                 case 'getPropsShop':
                     result = await require('../services/commerce').getPropsShop();
