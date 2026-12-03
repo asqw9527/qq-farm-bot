@@ -588,7 +588,7 @@ async function startQqLogin() {
   const flowVersion = qqFlowVersion
   qqLoading.value = true
   try {
-    const response = await api.post('/api/qq-login/tasks')
+    const response = await api.post('/api/qq-login/tasks', undefined, { timeout: 120000, skipErrorToast: true } as any)
     const payload = ensureQqApiOk(response, 'QQ 登录二维码获取失败')
     const task = payload?.data
     const taskId = String(task?.task_id || '')
