@@ -40,12 +40,17 @@ function inspectInstallation(root) {
 }
 
 function turboArgs(root, components) {
-    return [path.join(root, 'node_modules/turbo/bin/turbo'), 'run', 'build', '--cache=local:rw',
+    return [path.join(root, 'node_modules/turbo/bin/turbo'), 'run', 'build', '--cache=local:rw', '--concurrency=1',
         ...components.map(key => `--filter=./${workspaces[key]}`)];
 }
 
 function buildEnv(pnpmCommand = '') {
     const env = { ...process.env, NODE_ENV: 'production', TURBO_TELEMETRY_DISABLED: '1' };
+    // Low-memory hosts (e.g. 1.8 GB ECS) can have the Vite build killed by the OOM killer
+    // at ~900 MB RSS. Cap the V8 old space so GC starts earlier; keep any caller-provided
+    // NODE_OPTIONS and allow overriding the cap via FARM_BUILD_HEAP_MB.
+    const heapMb = Math.max(384, Math.min(1024, Number(env.FARM_BUILD_HEAP_MB) || 512));
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, `--max-old-space-size=${heapMb}`].filter(Boolean).join(' ');
     const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
     env[pathKey] = [path.dirname(process.execPath), path.isAbsolute(pnpmCommand) && path.dirname(pnpmCommand), env[pathKey]].filter(Boolean).join(path.delimiter);
     return env;
