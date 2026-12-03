@@ -3,7 +3,7 @@ const test = require('node:test');
 
 const QR_MINIAPP_APP_ID = '1112386029';
 
-function loadService({ state, farmCode, profile = {} } = {}) {
+function loadService({ state, farmCode, profile = {}, stateReadError = false } = {}) {
     const calls = [];
     let loggedIn = state === undefined ? false : state;
 
@@ -28,6 +28,8 @@ function loadService({ state, farmCode, profile = {} } = {}) {
                 return { data: { code: 0, data: { Credential: 'cred-1' } } };
             }
             if (path.includes('/api/QQLogin/CheckLoginStatus')) {
+                if (stateReadError)
+                    throw new Error('ECONNRESET');
                 return { data: { code: 0, data: { isLogin: loggedIn, isOffline: false } } };
             }
             if (path.includes('/api/QQLogin/SetQuickLoginQQ')) {
@@ -123,6 +125,28 @@ test('getMiniappCode uses the plugin nickname when available', async () => {
 
     assert.equal(result.code, 'farm-code');
     assert.equal(result.nickname, 'plugin-nickname');
+});
+
+test('createLoginTask does not call RefreshQRcode before fetching the QR', async () => {
+    const { service, calls } = loadService({ state: false });
+
+    await service.createLoginTask();
+
+    const paths = postPaths(calls);
+    assert.ok(paths.includes('/api/QQLogin/GetQQLoginQrcode'));
+    assert.ok(!paths.includes('/api/QQLogin/RefreshQRcode'));
+    assert.ok(!paths.includes('/api/QQLogin/RestartNapCat'));
+});
+
+test('createLoginTask skips restart when login-state read fails', async () => {
+    const { service, calls } = loadService({ state: false, stateReadError: true });
+
+    const task = await service.createLoginTask();
+
+    const paths = postPaths(calls);
+    assert.ok(paths.includes('/api/QQLogin/GetQQLoginQrcode'));
+    assert.ok(!paths.includes('/api/QQLogin/RestartNapCat'));
+    assert.equal(task.status, 'waiting_scan');
 });
 
 test('cancelLoginTask logs out NapCat when a scan was already confirmed', async () => {

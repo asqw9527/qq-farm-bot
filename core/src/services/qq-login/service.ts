@@ -318,6 +318,8 @@ async function resetQqSession(base: string, token: string): Promise<string> {
 }
 
 // 新建任务前检查并清理旧会话；本来就没登录时直接复用当前 credential，避免无谓重启。
+// 只有明确读到已登录态才重启：读取失败时保留 credential，交由取码接口判定，
+// 避免"读不到就重启"把刚生成的二维码作废，并引入 15 秒固定等待。
 async function clearStaleSession(base: string, token: string, cred: string): Promise<string> {
     try {
         const state = await readLoginState(base, cred);
@@ -325,7 +327,8 @@ async function clearStaleSession(base: string, token: string, cred: string): Pro
             return cred;
     }
     catch {
-        // 登录态读取失败时按"可能有残留会话"处理，保证能换号。
+        // 登录态读取失败不重启，交由 GetQQLoginQrcode 自行判定。
+        return cred;
     }
     return await resetQqSession(base, token);
 }
@@ -343,15 +346,10 @@ async function createLoginTask(owner = ''): Promise<QqLoginTask> {
     const base = settings.napCatEndpoint;
     const token = settings.napCatSignature;
 
-    // 每次都确保 NapCat 处于未登录态，这样拿到的都是可扫的新二维码，可以随时换号。
+    // 先直接取码，不再无条件 RefreshQRcode：刷新会作废上一张码并让 NapCat
+    // 重新发起登录，正是"生成慢 + 生成后过期"的来源。仅当明确报已登录时才重启换号。
     let cred = await webuiLogin(base, token);
     cred = await clearStaleSession(base, token, cred);
-
-    try {
-        await webuiCall(base, cred, '/api/QQLogin/RefreshQRcode');
-        await sleep(300);
-    }
-    catch {}
 
     let data: any;
     try {
