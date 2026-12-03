@@ -9,9 +9,15 @@ const QRCode = require('qrcode');
 const QQ_MINIAPP_APP_ID = '1112386029';
 const DEFAULT_PLUGIN_PATH = 'napcat-plugin-qq-farm-code';
 const SESSION_TTL_MS = 180_000;
-const WEBUI_TIMEOUT_MS = 10_000;
+const WEBUI_TIMEOUT_MS = 30_000;
 const CODE_TIMEOUT_MS = 10_000;
 const NAPCAT_RESTART_WAIT_MS = 15_000;
+// NapCat 刷新二维码时，QQ 登录服务的超时反馈约 10-16 秒才返回，
+// 轮询窗口需覆盖该区间；测试或特殊环境可用 FARM_QR_REFRESH_MS 覆盖。
+const QR_REFRESH_SETTLE_MS = (() => {
+    const raw = Number(process.env.FARM_QR_REFRESH_MS);
+    return Number.isFinite(raw) && raw > 0 ? raw : 18_000;
+})();
 
 export type QqLoginTaskStatus
     = 'waiting_scan'
@@ -346,25 +352,49 @@ async function createLoginTask(owner = ''): Promise<QqLoginTask> {
     const base = settings.napCatEndpoint;
     const token = settings.napCatSignature;
 
-    // 先直接取码，不再无条件 RefreshQRcode：刷新会作废上一张码并让 NapCat
-    // 重新发起登录，正是"生成慢 + 生成后过期"的来源。仅当明确报已登录时才重启换号。
+    // 先取当前码作为基线，再刷新。只有 URL 真正变化才是可扫的新码；
+    // NapCat 的 RefreshQRcode 在 QQ 服务超时时会返回旧码，直接展示会导致扫码即过期。
     let cred = await webuiLogin(base, token);
     cred = await clearStaleSession(base, token, cred);
 
-    let data: any;
+    const fetchQrUrl = async (): Promise<string> => {
+        try {
+            return pickQrUrl(await webuiCall(base, cred, '/api/QQLogin/GetQQLoginQrcode'));
+        }
+        catch {
+            return '';
+        }
+    };
+
+    let qrUrl = await fetchQrUrl();
+    let refreshError = '';
     try {
-        data = await webuiCall(base, cred, '/api/QQLogin/GetQQLoginQrcode');
+        await webuiCall(base, cred, '/api/QQLogin/RefreshQRcode');
+        // 轮询等待新码：刷新是异步的，URL 一变就立即返回，避免固定等满超时窗口。
+        const deadline = Date.now() + QR_REFRESH_SETTLE_MS;
+        let refreshed = '';
+        while (Date.now() < deadline) {
+            await sleep(1000);
+            refreshed = await fetchQrUrl();
+            if (refreshed && refreshed !== qrUrl)
+                break;
+        }
+        if (refreshed && refreshed !== qrUrl)
+            qrUrl = refreshed;
+        else
+            refreshError = 'NapCat 刷新二维码超时，QQ 登录服务未返回新的二维码';
     }
     catch (error: any) {
-        if (/QQ Is Logined/i.test(error?.message || '')) {
-            cred = await resetQqSession(base, token);
-            data = await webuiCall(base, cred, '/api/QQLogin/GetQQLoginQrcode');
-        }
-        else {
-            throw new Error(`获取 QQ 登录二维码失败：${error?.message || '未知错误'}`);
-        }
+        refreshError = String(error?.message || '').trim() || 'NapCat 刷新二维码失败';
     }
-    const qrUrl = pickQrUrl(data);
+
+    // 刷新未生效时重启 NapCat，回到未登录态后重新取码；这是旧码卡死时的兜底。
+    if (refreshError) {
+        cred = await resetQqSession(base, token);
+        qrUrl = await fetchQrUrl();
+        if (!qrUrl)
+            throw new Error(`获取 QQ 登录二维码失败：${refreshError}`);
+    }
     if (!qrUrl)
         throw new Error('NapCat 未返回登录二维码地址');
     const qrImage = await renderQrImage(qrUrl);
