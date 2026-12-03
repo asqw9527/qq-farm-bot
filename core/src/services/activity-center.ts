@@ -626,4 +626,5 @@ module.exports = {
     shareYishuHuanfuShop: yishuHuanfuService.shareYishuHuanfuShop,
     importYishuHuanfuShareKey: yishuHuanfuService.importYishuHuanfuShareKey,
     forgetYishuHuanfuShareKey: yishuHuanfuService.forgetYishuHuanfuShareKey,
+    probeYishuHuanfuShop: yishuHuanfuService.probeYishuHuanfuShop,
 };

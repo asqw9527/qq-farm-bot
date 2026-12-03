@@ -177,7 +177,8 @@ function createHarness(options = {}) {
                     if (!Object.prototype.hasOwnProperty.call(quotes, gid)) throw new Error('shop quote unavailable: ' + gid);
                     payload.yshf_shop = shopQuotePayload(gid, quotes[gid]);
                 }
-                if (options.operateReply) Object.assign(payload, options.operateReply(cmd) || {});
+                // 覆盖默认回包时把请求体一并传入，诊断用例需要按 shop_gid 构造不同应答。
+                if (options.operateReply) Object.assign(payload, options.operateReply(cmd, Buffer.from(body)) || {});
                 const reply = types.ActivityOperateReply.create(payload);
                 return { body: Buffer.from(types.ActivityOperateReply.encode(reply).finish()) };
             }
@@ -1248,4 +1249,110 @@ test('失效成片出现时提前中止本轮，不再继续打网关', async ()
     const queried = harness.operateRequest()
         .map(entry => String(types.YshfShopQueryRequest.decode(Buffer.from(entry.body)).params?.shop_gid));
     assert.equal(queried.length, 4, '熔断后不该再发请求');
+});
+
+// ---------------------------------------------------------------------------
+// 只读探测（不带 shop_ref 的 cmd 92 对照实验）
+// ---------------------------------------------------------------------------
+
+const OWN_GID = '1220537209';
+const FRIEND_GID = '910001';
+
+function probeRequestedGid(body) {
+    return String(types.YshfShopQueryRequest.decode(Buffer.from(body)).params?.shop_gid ?? '');
+}
+
+test('probe: 不带 shop_ref 时服务端退回本人铺子 → own_price_fallback', async () => {
+    const harness = createHarness({
+        // 模拟 11-28 热更后的服务端：请求哪个 gid 都回本人铺子的行情。
+        operateReply: (cmd, body) => (cmd === 92
+            ? { yshf_shop: shopQuotePayload(OWN_GID, { price: '99', bonus: '66', quota: '8000' }) }
+            : {}),
+    });
+    const result = await harness.service.probeYishuHuanfuShop(FRIEND_GID);
+
+    assert.equal(result.verdict, 'own_price_fallback');
+    assert.equal(result.ownerMatchesOwnGid, true);
+    assert.equal(result.ownerMatchesRequestedGid, false);
+    assert.equal(result.identicalToOwnQuote, true);
+    assert.equal(result.shareRefUsed, false);
+    assert.match(result.conclusion, /分享码批量比价/);
+
+    // 两条请求必须都是裸 cmd 92：基线查自己、探测查好友，都不带 params.shop。
+    const requests = harness.operateRequest();
+    assert.equal(requests.length, 2);
+    const decoded = requests.map(entry => types.YshfShopQueryRequest.decode(Buffer.from(entry.body)));
+    assert.deepEqual(decoded.map(req => String(req.params?.shop_gid)), [OWN_GID, FRIEND_GID]);
+    assert.ok(decoded.every(req => !req.params?.shop), '探测请求不能带 shop_ref');
+});
+
+test('probe: 服务端按 gid 返回好友真实行情 → friend_price', async () => {
+    const harness = createHarness({
+        operateReply: (cmd, body) => {
+            if (cmd !== 92) return {};
+            const gid = probeRequestedGid(body);
+            const quote = gid === OWN_GID
+                ? { price: '99', bonus: '66', quota: '8000' }
+                : { price: '260', bonus: '12', quota: '2000', name: 'A号' };
+            return { yshf_shop: shopQuotePayload(gid, quote) };
+        },
+    });
+    const result = await harness.service.probeYishuHuanfuShop(FRIEND_GID);
+
+    assert.equal(result.verdict, 'friend_price');
+    assert.equal(result.ownerMatchesRequestedGid, true);
+    assert.equal(result.ownerMatchesOwnGid, false);
+    assert.equal(result.identicalToOwnQuote, false);
+    assert.equal(result.probeQuote.shopName, 'A号');
+    assert.equal(result.probeQuote.totalPrice, '272');
+    assert.equal(result.ownQuote.totalPrice, '165');
+});
+
+test('probe: 服务端拒绝裸请求 → rejected，且不影响基线结果', async () => {
+    const harness = createHarness({
+        operateReply: (cmd, body) => (cmd === 92 && probeRequestedGid(body) === OWN_GID
+            ? { yshf_shop: shopQuotePayload(OWN_GID, { price: '99', bonus: '66', quota: '8000' }) }
+            : {}),
+        operateThrows: (cmd, body) => (cmd === 92 && probeRequestedGid(body) === FRIEND_GID
+            ? Object.assign(new Error('分享链接已失效'), { code: '1034184' })
+            : null),
+    });
+    const result = await harness.service.probeYishuHuanfuShop(FRIEND_GID);
+
+    assert.equal(result.verdict, 'rejected');
+    assert.equal(result.probeQuote, null);
+    assert.match(result.probeError, /分享链接已失效/);
+    assert.equal(result.ownQuote.totalPrice, '165');
+    assert.match(result.conclusion, /好友列表直扫不可用/);
+});
+
+test('probe: 传本人 gid 判为无效目标，不发第二条请求', async () => {
+    const harness = createHarness({
+        shopQuotes: { [OWN_GID]: { price: '99', quota: '8000' } },
+    });
+    const result = await harness.service.probeYishuHuanfuShop(OWN_GID);
+
+    assert.equal(result.verdict, 'invalid_target');
+    assert.equal(harness.operateRequest().length, 1);
+});
+
+test('probe: 回包无铺主 gid 且价格不同于基线 → unknown，不乱下结论', async () => {
+    let call = 0;
+    const harness = createHarness({
+        operateReply: (cmd) => {
+            if (cmd !== 92) return {};
+            call += 1;
+            // 回包不带 quote.shop，价格又和基线不同：既不能说好友价也不能说本人价。
+            return { yshf_shop: { quote: {
+                base_price: call === 1 ? '99' : '201',
+                bonus_price: '0',
+                quota: '8000',
+            } } };
+        },
+    });
+    const result = await harness.service.probeYishuHuanfuShop(FRIEND_GID);
+
+    assert.equal(result.verdict, 'unknown');
+    assert.equal(result.probeQuote.shopGid, '');
+    assert.equal(result.identicalToOwnQuote, false);
 });

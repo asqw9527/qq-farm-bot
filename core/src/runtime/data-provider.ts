@@ -284,6 +284,10 @@ function createDataProvider(options: DataProviderOptions) {
         importYishuHuanfuShareKey: (accountRef: string, gid: unknown, text: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'importYishuHuanfuShareKey', gid, text)
         ),
+        // 只读诊断：仅由管理员限定的 /probe 路由调用，不接前端。
+        probeYishuHuanfuShop: (accountRef: string, gid: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'probeYishuHuanfuShop', gid)
+        ),
         getPropsShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getPropsShop'),
         purchaseProps: (accountRef: string, goodsId: unknown, count: unknown, expectedOffer: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseProps', goodsId, count, expectedOffer)

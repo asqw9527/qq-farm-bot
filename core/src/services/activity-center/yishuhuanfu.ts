@@ -738,6 +738,119 @@ function createYishuHuanfuActivityService(deps: any) {
     }
 
     /**
+     * 裸 cmd 92：只带 shop_gid，刻意不带 params.shop（分享引用）。
+     *
+     * 这是诊断专用通道。正常业务一律走 fetchShopQuote —— 它会先校验当天标识，
+     * 没有标识就不发请求，正是为了躲开「服务端退回自己铺子」那个坑。
+     */
+    async function probeRawShopQuote(targetGid: string) {
+        const reply = await operateYshf(types.YshfShopQueryRequest, {
+            activity_id: YSHF_ACTIVITY_ID,
+            cmd: YSHF_CMD_SHOP_QUERY,
+            // 11-28 热更后的关键差异就在这里：不带 shop，看服务端还认不认 gid。
+            params: { shop_gid: targetGid },
+        });
+        const shopReply = reply?.yshf_shop;
+        const quote = shopReply?.quote;
+        const shop = quote?.shop;
+        const basePrice = int64String(quote?.base_price || '0');
+        const bonusPrice = int64String(quote?.bonus_price || '0');
+        const hasCanSell = !!shopReply && Object.prototype.hasOwnProperty.call(shopReply, 'can_sell');
+        return {
+            hasQuote: !!quote,
+            shopGid: shop ? int64String(shop.gid) : '',
+            shopName: shop ? String(shop.name || '') : '',
+            basePrice,
+            bonusPrice,
+            totalPrice: (BigInt(basePrice) + BigInt(bonusPrice)).toString(),
+            quota: int64String(quote?.quota || '0'),
+            canSell: hasCanSell ? !!shopReply.can_sell : null,
+        };
+    }
+
+    /**
+     * 只读实测：验证「不带分享标识、直接按好友 gid 查价」在当前服务端还成不成立。
+     *
+     * 做两次只读 cmd 92 组成对照实验：
+     *   1) 查自己 gid —— 拿到本人铺子的价格/额度作基线；
+     *   2) 查目标好友 gid，报文形状完全相同，唯独不带 shop。
+     * 再比对回包里的铺主 gid 与价格。11-28 热更后已知行为是第 2 步返回本人铺子
+     * 的数据（结构完全一样），那样「扫好友列表」拿到的就全是假数据。
+     *
+     * 这个结论决定后续移植方向：friend_price → 好友列表可直扫；
+     * 其余情况 → 必须按 evolution 方案做分享码批量比价。
+     *
+     * 全程只读：不写标识存档、不进比价池、不触发卖薯、不刷背包缓存。
+     */
+    async function probeYishuHuanfuShop(targetGidInput: unknown) {
+        const targetGid = positiveDecimal(targetGidInput, 'INVALID_YSHF_SHOP_GID', 'gid');
+        if (!targetGid) throw businessError('YSHF_GID_UNKNOWN', '缺少要探测的好友 GID');
+        const own = ownGid();
+        if (!own) throw businessError('YSHF_OWN_GID_UNKNOWN', '无法确定本人 GID，做不了对照');
+
+        const ownQuote = await probeRawShopQuote(own);
+        let probeQuote: any = null;
+        let probeError = '';
+        if (targetGid === own) {
+            probeError = '传入的是本人 GID，验证不了好友铺子行为；请换一个真实好友 GID';
+        } else {
+            try {
+                probeQuote = await probeRawShopQuote(targetGid);
+            } catch (error: any) {
+                probeError = String(error?.errorMessage || error?.message || error || '未知错误');
+            }
+        }
+
+        const ownerMatchesRequestedGid = !!probeQuote && probeQuote.shopGid === targetGid;
+        const ownerMatchesOwnGid = !!probeQuote && probeQuote.shopGid === own;
+        const identicalToOwnQuote = !!probeQuote
+            && probeQuote.basePrice === ownQuote.basePrice
+            && probeQuote.bonusPrice === ownQuote.bonusPrice
+            && probeQuote.quota === ownQuote.quota;
+
+        let verdict = 'unknown';
+        let conclusion = '';
+        if (targetGid === own) {
+            verdict = 'invalid_target';
+            conclusion = '传入的是本人 GID，这次没有诊断价值；换一个真实好友 GID 再测。';
+        } else if (!probeQuote) {
+            verdict = 'rejected';
+            conclusion = `服务端直接拒绝了不带分享标识的好友查价（${probeError}）。好友列表直扫不可用，只能走分享码比价。`;
+        } else if (ownerMatchesRequestedGid && !identicalToOwnQuote) {
+            verdict = 'friend_price';
+            conclusion = `回包铺主是目标好友 ${targetGid}，且价格与本人铺子不同：服务端仍按 gid 返回好友真实行情，好友列表可以直接扫。`;
+        } else if (ownerMatchesOwnGid || (identicalToOwnQuote && !ownerMatchesRequestedGid)) {
+            verdict = 'own_price_fallback';
+            conclusion = `回包是本人铺子 ${own} 的行情（铺主 ${probeQuote.shopGid || '未下发'}，价格与基线一致）：不带 shop 的请求会被退回自己铺子，好友列表直扫只能拿到假数据，必须按 evolution 方案走分享码批量比价。`;
+        } else if (ownerMatchesRequestedGid) {
+            verdict = 'suspicious';
+            conclusion = '回包铺主虽是目标好友，但价格/额度与本人铺子完全一致，无法排除服务端回填了本人行情；建议换一个好友复测。';
+        } else if (!probeQuote.shopGid) {
+            verdict = 'unknown';
+            conclusion = '回包没有铺主 gid，判断不了这是好友行情还是本人行情；需要抓包或换好友复测。';
+        } else {
+            verdict = 'other_owner';
+            conclusion = `回包铺主是第三个 gid ${probeQuote.shopGid}，既不是目标好友也不是本人，行为异常；建议换好友复测。`;
+        }
+
+        return {
+            ok: true,
+            requestedGid: targetGid,
+            ownGid: own,
+            // 两次请求都刻意不带 shop_ref，恒为 false，便于核对实验条件。
+            shareRefUsed: false,
+            ownQuote,
+            probeQuote,
+            probeError,
+            ownerMatchesRequestedGid,
+            ownerMatchesOwnGid,
+            identicalToOwnQuote,
+            verdict,
+            conclusion,
+        };
+    }
+
+    /**
      * 可出售铺子的比价：把候选 gid 逐个丢给 cmd 92 扫一遍，按收购价从高到低排序。
      *
      * 唯一数据源是当天落盘的分享标识表 core/data/yishu_share_keys：
@@ -1404,6 +1517,8 @@ function createYishuHuanfuActivityService(deps: any) {
         shareYishuHuanfuShop,
         importYishuHuanfuShareKey,
         forgetYishuHuanfuShareKey,
+        // 只读诊断，不接前端：仅由管理员限定的 /probe 路由调用。
+        probeYishuHuanfuShop,
     };
 }
 

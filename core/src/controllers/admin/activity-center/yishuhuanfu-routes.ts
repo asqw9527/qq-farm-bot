@@ -1,5 +1,8 @@
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { ActivityRouteContext } from './types';
+
+// 诊断接口只允许管理员调用：它会绕过 fetchShopQuote 的分享标识校验发裸请求。
+const { requireAdmin } = require('../middleware');
 
 export function mountYishuHuanfuActivityRoutes({ app, ctx, withAccount, mountGet }: ActivityRouteContext): void {
     mountGet('/api/activity-center/yishuhuanfu', 'getCurrentYishuHuanfuActivity');
@@ -40,4 +43,18 @@ export function mountYishuHuanfuActivityRoutes({ app, ctx, withAccount, mountGet
     app.post('/api/activity-center/yishuhuanfu/share-key/remove', withAccount((accountId: string, req: Request) => (
         ctx.provider.forgetYishuHuanfuShareKey(accountId, req.body?.gid)
     )));
+    // 只读诊断（不接前端）：用两条不带 shop_ref 的 cmd 92 做对照，验证当前服务端
+    // 是否还会按好友 gid 返回真实行情。管理员限定 + 5 秒节流，避免被当成刷价入口。
+    // 结论确定后，这个路由和服务层的 probe 可以一起撤掉。
+    let lastShopProbeAt = 0;
+    app.get('/api/activity-center/yishuhuanfu/probe', requireAdmin,
+        withAccount((accountId: string, req: Request, res: Response) => {
+            const now = Date.now();
+            if (now - lastShopProbeAt < 5 * 1000) {
+                res.status(429).json({ ok: false, error: '探测过于频繁，请 5 秒后再试' });
+                return Promise.resolve(undefined);
+            }
+            lastShopProbeAt = now;
+            return ctx.provider.probeYishuHuanfuShop(accountId, req.query?.gid ?? null);
+        }));
 }
