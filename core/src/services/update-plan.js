@@ -49,7 +49,7 @@ function buildEnv(pnpmCommand = '') {
     // Low-memory hosts (e.g. 1.8 GB ECS) can have the Vite build killed by the OOM killer
     // at ~900 MB RSS. Cap the V8 old space so GC starts earlier; keep any caller-provided
     // NODE_OPTIONS and allow overriding the cap via FARM_BUILD_HEAP_MB.
-    const heapMb = Math.max(384, Math.min(1024, Number(env.FARM_BUILD_HEAP_MB) || 512));
+    const heapMb = Math.max(384, Math.min(1024, Number(env.FARM_BUILD_HEAP_MB) || 768));
     env.NODE_OPTIONS = [env.NODE_OPTIONS, `--max-old-space-size=${heapMb}`].filter(Boolean).join(' ');
     const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
     env[pathKey] = [path.dirname(process.execPath), path.isAbsolute(pnpmCommand) && path.dirname(pnpmCommand), env[pathKey]].filter(Boolean).join(path.delimiter);
