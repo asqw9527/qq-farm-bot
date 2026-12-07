@@ -2326,5 +2326,41 @@
     "limit_count": null,
     "one_buy_count": 99,
     "conds": "最低大农场等级:67"
+  },
+  {
+    "id": 30001,
+    "shop_id": 3,
+    "item_id": 8010011,
+    "item_count": 1,
+    "price_id": 1001,
+    "price_count": 10000,
+    "discount_price": null,
+    "limit_count": null,
+    "one_buy_count": 99,
+    "conds": "最低旅行等级:1"
+  },
+  {
+    "id": 30004,
+    "shop_id": 3,
+    "item_id": 8010014,
+    "item_count": 1,
+    "price_id": 1004,
+    "price_count": 20,
+    "discount_price": null,
+    "limit_count": null,
+    "one_buy_count": 99,
+    "conds": "最低旅行等级:1"
+  },
+  {
+    "id": 30020,
+    "shop_id": 3,
+    "item_id": 8010054,
+    "item_count": 1,
+    "price_id": 1004,
+    "price_count": 20,
+    "discount_price": null,
+    "limit_count": null,
+    "one_buy_count": 99,
+    "conds": "最低旅行等级:13"
   }
 ]

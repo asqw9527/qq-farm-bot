@@ -161,6 +161,10 @@ let illustratedConfig: IllustratedConfigItem[] | null = null;
 const illustratedItemMap = new Map<number, IllustratedConfigItem>();
 let buffConfig: BuffConfigItem[] | null = null;
 const buffConfigMap = new Map<number, BuffConfigItem>();
+// 作物生长阶段贴图：plant_images/manifest.json，键 Crop_<资源编号> → 阶段 1-6 贴图 URL。
+const plantPhaseImageMap = new Map<number, Map<number, string>>();
+// 黄金变种贴图独立存放于 plant_images/gold/Crop_<资源编号>，不能与普通作物共用同一张表。
+const goldPlantPhaseImageMap = new Map<number, Map<number, string>>();
 
 // 官方活动说明确认：变异 13 为鹊羽活动效果，收获时会额外获得鹊羽。
 // 运行时 MutantEffect 暂未下发 tips/description，因此在展示 DTO 层补充说明。
@@ -302,6 +306,34 @@ function loadConfigs(): void {
         }
     } catch (e: any) {
         console.warn('[配置] 加载 Illustrated.json 失败:', e.message);
+    }
+
+    // 加载作物生长阶段贴图清单；黄金变种使用独立的 gold/Crop_* 键。
+    try {
+        const manifestPath = resolveGameConfigFile('plant_images', 'manifest.json');
+        if (fs.existsSync(manifestPath)) {
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            plantPhaseImageMap.clear();
+            goldPlantPhaseImageMap.clear();
+            for (const [key, phases] of Object.entries(manifest || {})) {
+                const match = /^(gold\/)?Crop_(\d+)$/.exec(key);
+                if (!match || !phases || typeof phases !== 'object' || Array.isArray(phases)) continue;
+                const resourceId = Number(match[2]);
+                if (resourceId <= 0) continue;
+                const phaseMap = new Map<number, string>();
+                for (const [phaseKey, url] of Object.entries(phases as Record<string, string>)) {
+                    const phase = Number(phaseKey);
+                    if (!Number.isInteger(phase) || phase <= 0 || !String(url || '').trim()) continue;
+                    phaseMap.set(phase, String(url).trim());
+                }
+                if (phaseMap.size === 0) continue;
+                const target = match[1] ? goldPlantPhaseImageMap : plantPhaseImageMap;
+                target.set(resourceId, phaseMap);
+            }
+            console.warn(`[配置] 已加载作物阶段贴图 (${plantPhaseImageMap.size} 种，黄金 ${goldPlantPhaseImageMap.size} 种)`);
+        }
+    } catch (e: any) {
+        console.warn('[配置] 加载 plant_images/manifest.json 失败:', e.message);
     }
 
     // 加载商品配置（支持运行时覆盖层更新）。内置表是静态 import，覆盖层有新版时以覆盖层为准。
@@ -488,6 +520,52 @@ function getSeedImageBySeedId(seedId: number): string {
     return getMappedSeedImage(seedId);
 }
 
+/**
+ * 查询作物在指定生长阶段的官方贴图。
+ * manifest 键 Crop_<资源编号>：普通作物编号 = 协议作物ID - 1020000，
+ * 黄金变种编号 = 协议作物ID - 1120000，且位于独立 gold/Crop_* 表。
+ * 阶段取值 1-6；缺失精确阶段时回退到不大于该阶段的最近贴图。
+ * 枯死（7）与未知阶段（0）返回空串，由前端回退占位图。
+ */
+function getPlantPhaseImage(plantId: number, phase: number): string {
+    const id = Number(plantId) || 0;
+    if (!Number.isSafeInteger(id) || id <= 0) return '';
+    const target = Number(phase) || 0;
+    if (!Number.isInteger(target) || target <= 0) return '';
+    const candidates = Array.from(new Set([
+        id >= 1120000 ? id - 1120000 : 0,
+        id >= 1020000 ? id - 1020000 : 0,
+        id,
+    ].filter(candidate => Number.isSafeInteger(candidate) && candidate > 0)));
+    const sources = id >= 1120000
+        ? [goldPlantPhaseImageMap, plantPhaseImageMap]
+        : [plantPhaseImageMap];
+    for (const source of sources) {
+        for (const candidate of candidates) {
+            const phaseMap = source.get(candidate);
+            if (!phaseMap || phaseMap.size === 0) continue;
+            const exact = phaseMap.get(Math.min(target, 6));
+            if (exact) return exact;
+            let fallback = '';
+            let fallbackPhase = 0;
+            let smallest = '';
+            let smallestPhase = Number.MAX_SAFE_INTEGER;
+            for (const [candidatePhase, url] of phaseMap) {
+                if (candidatePhase <= target && candidatePhase > fallbackPhase) {
+                    fallback = url;
+                    fallbackPhase = candidatePhase;
+                }
+                if (candidatePhase < smallestPhase) {
+                    smallest = url;
+                    smallestPhase = candidatePhase;
+                }
+            }
+            return fallback || smallest;
+        }
+    }
+    return '';
+}
+
 function getItemImageById(itemId: number): string {
     const id = Number(itemId);
     if (!Number.isSafeInteger(id) || id <= 0) return '';
@@ -498,6 +576,17 @@ function getItemImageById(itemId: number): string {
         // 复用配置明确指向的同一图标；解锁卡也可使用其对应作物的模型图。
         imageId = iconImageIds.get(getItemImageKey(item, 'icon_res'))
             || assetImageIds.get(getItemImageKey(item, 'asset_name')) || 0;
+        if (!imageId) {
+            // 物品图标缺失时，按 asset_name 的 Crop_<编号> 回退到对应阶段的官方贴图。
+            const cropMatch = /(?:^|\/)Crop_(\d+)$/.exec(
+                getItemImageKey(item, 'asset_name').split(':').pop() || ''
+            );
+            if (cropMatch) {
+                const phase = Number(item.type) === 5 ? 1 : 6;
+                const phaseImage = getPlantPhaseImage(Number(cropMatch[1]), phase);
+                if (phaseImage) return phaseImage;
+            }
+        }
     }
     return imageId ? `/game-config/seed_images_named/seed_images/${imageId}.png` : '';
 }
@@ -803,6 +892,7 @@ module.exports = {
     getFruitPrice,
     parseSells,
     getEffectiveSellInfo,
+    getPlantPhaseImage,
     getSeedImageBySeedId,
     // 配置管理查询
     getAllFruits,
