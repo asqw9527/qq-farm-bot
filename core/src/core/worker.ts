@@ -613,7 +613,7 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
 
             startMysteryShopTimer();
             startYishuTimer(workerScheduler, () => loginReady);
-    startTravelTimer(workerScheduler, () => loginReady);
+            startTravelTimer(workerScheduler, () => loginReady);
         }
     }
 
@@ -922,6 +922,69 @@ function onKickout(payload: any): void {
     setTimeout(exitWorker, 300, 0);
 }
 
+/**
+ * 面板只读接口：只拉取游戏状态、不写任何服务端数据，可以与后台自动化任务并发执行。
+ * 它们不能排进 runExclusiveAutomationTask 的全局互斥队列——好友巡查 / 旅行自动化等
+ * 长任务会把队列占满，面板每个只读请求都要等「在途任务 + 排队任务 + 任务间强制间隔」，
+ * 个人页、宠物页、川蜀活动页打开就要等几十秒。真正需要互斥的写操作仍走队列。
+ */
+const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
+    'getSchedulers',
+    'getAnalytics',
+    'getLands',
+    'getIllustratedSnapshot',
+    'getCollectionsSnapshot',
+    'getSolarCalendar',
+    'getFriends',
+    'getFriendsCache',
+    'getInteractRecords',
+    'getFriendLands',
+    'getFriendInteractionItems',
+    'getSelfInteractionItems',
+    'getSeeds',
+    'getBag',
+    'getBagSeeds',
+    'getDiamondBalance',
+    'getDogSkillGiftStatus',
+    'getPetInfo',
+    'getPetProtectLogs',
+    'getDailyGiftOverview',
+    'getRanchState',
+    'getRanchActivityDirectorySnapshot',
+    'getActivityDirectorySnapshot',
+    'getActivityCenterSnapshot',
+    'getCurrentSeasonEvent',
+    'getCurrentStellarActivity',
+    'getCurrentStarSandShop',
+    'getCurrentSolarTerms',
+    'getCurrentQixiActivity',
+    'getCurrentCharityRedFlowerActivity',
+    'getCurrentWeatherActivity',
+    'getCurrentQingMeiActivity',
+    'getCurrentYishuHuanfuActivity',
+    'getPetDiary',
+    'getPetDiaryRecords',
+    'getPetDiaryFriend',
+    'getTravelActivity',
+    'getTravelMap',
+    'getTravelDiaries',
+    'getTravelPass',
+    'getTravelCardHolders',
+    'getWeatherFriends',
+    'getAutumnActivity',
+    'getMugeActivity',
+    'getMilkTeaActivity',
+    'getShareRewardActivity',
+    'getPropsShop',
+    'getMallCatalog',
+    'getRareShop',
+    'getMysteryShop',
+    'getCloseFriendOverview',
+    'queryYishuHuanfuCatalog',
+    'queryYishuHuanfuRecords',
+    'queryYishuHuanfuShop',
+]);
+
 // 处理来自 Admin 面板的直接调用请求 (如: 购买种子、开关设置等)
 async function handleApiCall(msg: any): Promise<void> {
     const { id, method, args } = msg;
@@ -936,7 +999,7 @@ async function handleApiCall(msg: any): Promise<void> {
             if (!isRunning || shutdownStarted || !loginReady) {
                 throw new Error('账号未连接');
             }
-            await runExclusiveAutomationTask(`api:${method}`, async () => {
+            const dispatchPanelMethod = async () => {
                 if (!loginReady || shutdownStarted) throw new Error('账号未连接');
                 switch (method) {
                 case 'getRanchState':
@@ -1381,7 +1444,13 @@ async function handleApiCall(msg: any): Promise<void> {
                 default:
                     error = 'Unknown method';
                 }
-            });
+            };
+            if (READ_ONLY_PANEL_METHODS.has(method)) {
+                // 只读接口立即执行，不进自动化互斥队列。
+                await dispatchPanelMethod();
+            } else {
+                await runExclusiveAutomationTask(`api:${method}`, dispatchPanelMethod);
+            }
         }
     } catch (e: any) {
         error = {

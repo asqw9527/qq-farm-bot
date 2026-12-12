@@ -35,7 +35,7 @@ WS 帧 payload.buffer (base64)
 | `PlaceItem` | 28B（见 §3） | `TravelInfo` 718B | **放食物+玩具出发**，唯一有参数的写接口 |
 | `SendInvite` | 7B（见 §4） | `{1:1, 2:30, 3:"<uuid>"}` | 邀请好友同行，返回邀请码 |
 
-> `travelpb` 在项目 `core/src/proto/` 里没有定义，本节字段号全部由 wire 反解得到。已在 `tools/analyze-har-ws.js` 里实现通用 wire 树 dump，可复现。
+> 本节字段号由 wire 反解得到，最终定义落在 `core/src/proto/travelpb.proto`；`tools/analyze-har-ws.js` 提供通用 wire 树 dump，可复现。
 
 ---
 
@@ -101,7 +101,7 @@ WS 帧 payload.buffer (base64)
 6: ""                        // 未知（空串）
 ```
 
-- 食物/玩具/狗三项都实测对上了配置表 id（`tools/json/allconfig/TravelFood.json`、`TravelToy.json`、`TravelDog.json`）。
+- 食物/玩具/狗三项都实测对上了官方配置表 id（`tools/json/allconfig/TravelFood.json`、`TravelToy.json`、`TravelDog.json`；这三份是抓包环境自备的官方配置表，仓库不附带）。
 - `4/5/6` 本次全为 0/空串，无法判定语义；`4` 可能是目的地区域（`TravelArea.area_id=1`），但抓包里是 0 而非 1，**未知**。
 - 回包即全量 `TravelInfo`（§2），此时 `3` 变 1、`2.2.2` 变 1、`7` 变成扣减后的库存。
 
@@ -124,9 +124,15 @@ WS 帧 payload.buffer (base64)
 ```
 1: [ { 1: Friend{ 1:uid, 2:openid, 3:nickname, 4:avatar_url, 6:level,
                   13:[{1:item_id, 2:count, 4:?}], 19:时间戳, 25:?, 26:? },
-       5: 1 | 6 } ]          // 5 = 邀请状态（1=待接受，6=已完成/已同行，推断）
+       2: 1,                  // 我已发出邀请、对方还没处理时出现（待响应标记）
+       5: 1 | 3 | 4 | 6 } ]   // 5 = 好友状态（实测 1 可邀请 / 3 好友旅行中 / 4 疲劳中 / 6 已结伴）
 3: 5                          // 总数
 ```
+
+两条 2026-12-11/12 实测结论（别再用错字段）：
+
+1. **待响应只看 `2`，不能看 `5`**：`SendInvite` 成功后 3 分钟，该好友这一行从 `{1,5}` 变成 `{1,2=1,5}`，`5` 仍是 1。
+2. **`5=6` 只表示「已结为搭子（本活动内不可重复邀请）」，不代表本次行程正在同游**：三份抓包里 `5=6` 的好友与 `GetTravelInfo` 的同行名单（`TravelData.field 11`）**零交集**；实时数据也出现过 `field 11` 为空、好友仍标 6。是否真的同行只认 `field 11`。
 
 ---
 
@@ -169,7 +175,7 @@ ActivityService.Operate
 - 40 档，积分条件 `1000 × (tier_id - 1)`，Lv40 需 39000 分。
 - 进阶解锁价：`{id:1004, count:360}`。
 - 奖励 id 全部是现有 `ItemInfo`（`8010011` 食物、`70110004` 玩具、`209002`/`1005`/`80013`/`101620-101623` 等）。
-- 活动时间：`begin=1796954400`（2026-12-11 17:00）— `end=1799510399`（2027-01-09 23:59），与 `extra.tips` 文案一致。
+- 活动时间：`begin=1796954400`（UTC+8 2026-12-11 10:00）— `end=1799510399`（UTC+8 2027-01-09 23:59:59）。代码常量见 `core/src/config/travel-activity-window.ts`，早前文档写的「17:00」为时区换算笔误。
 
 ---
 
@@ -220,6 +226,8 @@ node tools/summarize-travel-tree.js .workbuddy/tmp/travel-capture/travel-recv.tx
 | 配置 | `core/src/types/config.ts`、`core/src/models/store/shared-state.ts` | 10 个 `travel_auto_*` 开关；主开关默认关、货币默认只开金币，活动结束后归一化关闭 |
 | 前端 | `web/src/stores/travel.ts`、`web/src/components/activity/ChuanShuActivityPanel.vue`、`web/src/components/pet/PetTravelPanel.vue`、`web/src/components/activity/gameplays/chuanshu/*` | 活动中心战令页 + 个人页宠物旅行（出发 / 同游 / 地图 / 纪念 / 日记） |
 | 素材 | `web/public/activity-assets/chuanshu/` | `node tools/download-travel-assets.js` 从 CDN 下载，按图名前缀还原目录 |
+| 只读并发 | `core/src/core/worker.ts` | `READ_ONLY_PANEL_METHODS` 让面板只读接口跳过自动化互斥队列，避免长任务把页面请求排队几十秒 |
+| 测试 | `core/tests/travel-protocol.test.js`、`travel-auto.test.js`、`travel-migration-contract.test.js` + `core/tests/fixtures/travel-capture.json` | 抓包字节级契约、自动化选狗/领奖顺序、接线静态契约 |
 
 接口一览：
 
@@ -236,6 +244,35 @@ POST /api/activity-center/travel/initial/claim
 ```
 
 **同游的接受 / 拒绝仍未验证**：抓包里没有收到过邀请，方法名 `AcceptInvite` / `RefuseInvite` 与参数 `{uid: varint}` 是按 `SendInvite` 同构假设写的，集中在 `travel.ts` 的 `INVITE_ACTIONS` 常量。收到一次真实邀请后抓包比对，只改这一处即可。失败时后端会把服务端 `code` 与 `error_message` 原样抛给前端，便于定位。
+
+## 9. 上线后实网修复（2026-12-12）
+
+参考 `muyuewang/qq-farm-bot-li` 的 `8dba0949` / `fa4e1c28` / `d9d1f399` / `4c0617b1`，这些是初始抓包版在真机跑起来之后才暴露的问题：
+
+| 现象 | 处理 |
+| --- | --- |
+| 归家待结算时 `settle.cities` 整段不下发，页面不显示「领取」，出发被 `1049003 当前不能调整行囊` 拒绝 | 新增 `journeyInProgress()` 用狗状态判行程是否在路上；`PlaceItem` 撞 `1049003` 时自动 `ClaimSettle` 并用同一份行囊重发（不重入 `serializeMutation`，避免死锁） |
+| 自动选狗只认排名第一，且把休息中的狗排除在 `canGuard` 之外 | 按加点降序循环挑狗、守护中的先收回再按新快照重扫；休息中的狗实测可以 `DeployDog` 看家，出发后按需补看护位 |
+| 邀请列表用 `Promise.allSettled` 把 `1000032 网络繁忙` 静默当空数组，面板「好友 0」 | 两个列表串行读、400ms/800ms 退避重试，返回 `degraded` 让前端沿用上次名单；`TravelInvite.pending`（field 2）区分享应状态 |
+| 面板只读接口排进自动化互斥队列，页面秒开变几十秒 | `READ_ONLY_PANEL_METHODS` 白名单直接分发，写操作仍走互斥队列 |
+
+本仓库额外保留 `isTravelActivityActive` 活动窗口判定（未开始/已结束不排程旅行写动作），移植时没有丢。
+
+## 10. 运行测试
+
+`travel-protocol.test.js` 与 `travel-auto.test.js` 按项目约定 require 编译产物 `core/dist`，先构建再跑（`core/dist` 被 `.gitignore` 忽略，`travel-migration-contract.test.js` 零依赖可单独跑）：
+
+```bash
+corepack pnpm install --frozen-lockfile
+corepack pnpm -C core exec tsc -p tsconfig.json   # 生成 core/dist
+node --test core/tests/travel-protocol.test.js core/tests/travel-auto.test.js core/tests/travel-migration-contract.test.js
+```
+
+若本机 `pnpm exec` 无法启动，可直接调用编译器（pnpm 布局）：
+
+```bash
+node "$(ls -d node_modules/.pnpm/typescript@*/node_modules/typescript/bin/tsc | head -1)" -p core/tsconfig.json
+```
 
 明信片的「已收录」没有独立接口，服务用背包（`ItemService.Bag`）里 `type=37` 的道具判定；卡片星级取 `ItemInfo.rarity`。
 

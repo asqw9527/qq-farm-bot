@@ -133,3 +133,64 @@ test('协议文档存在且被文档索引收录', () => {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/travel-protocols.md')));
     assert.match(read('docs/README.md'), /travel-protocols\.md/);
 });
+
+test('上线后实网修复已落地（结算兜底 / 邀请重试 / 只读并发）', () => {
+    const travel = read('core/src/services/activity-center/travel.ts');
+    const auto = read('core/src/services/travel-auto.ts');
+    const proto = read('core/src/proto/travelpb.proto');
+    const worker = read('core/src/core/worker.ts');
+    // 归家待结算时 cities 可能缺失；1049003 自动补领并重发，且不能重入互斥队列。
+    assert.match(travel, /function journeyInProgress\(/);
+    assert.match(travel, /code=1049003/);
+    assert.match(travel, /async function claimSettleOnce\(/);
+    // 邀请列表串行 + 退避重试，失败时回传 degraded，pending 字段要有 proto 定义。
+    assert.match(travel, /INVITES_RETRY_DELAYS/);
+    assert.match(travel, /degraded/);
+    assert.match(proto, /int64 pending = 2;/);
+    // 自动选狗按加点循环、看护不再排除休息中的狗。
+    assert.match(auto, /canTravelIgnoringGuard/);
+    assert.match(auto, /pickTripDog/);
+    // 保留本仓库独有的活动窗口门控，并允许单测注入时间。
+    assert.match(auto, /isTravelActivityActive\(nowSec\)/);
+    assert.match(auto, /nowSec = Date\.now\(\) \/ 1000/);
+    // 面板只读接口跳过自动化互斥队列。
+    assert.match(worker, /READ_ONLY_PANEL_METHODS/);
+    assert.match(worker, /await dispatchPanelMethod\(\)/);
+});
+
+test('前端 DTO 放行 chuanshu 且能表达待响应邀请', () => {
+    const dto = read('web/src/stores/activity-center.ts');
+    const store = read('web/src/stores/travel.ts');
+    const tab = read('web/src/components/activity/gameplays/chuanshu/ChuanshuTripTab.vue');
+    assert.match(dto, /'yishuhuanfu', 'chuanshu'\]/, 'detailTarget / gameplayTargets 白名单应包含 chuanshu');
+    assert.match(dto, /gameplayKey === 'chuanshu' \|\| normalizedDetailTarget === 'chuanshu'/);
+    assert.match(dto, /'chuanshu' \| 'trip'/, 'ActivityTabKey 应包含 chuanshu');
+    assert.match(store, /pending: boolean/);
+    assert.match(store, /degraded\?: boolean/);
+    assert.match(store, /next\.invites\?\.degraded/);
+    assert.match(tab, /row\.pending/);
+});
+
+test('设置页川蜀卡片只在农场且活动期内出现，窗口时钟响应式', () => {
+    const form = read('web/src/components/settings/AutomationSettingsForm.vue');
+    assert.match(form, /v-if="travelActivityActive && !inRanch"/);
+    assert.match(form, /const nowSec = ref\(Date\.now\(\) \/ 1000\)/);
+    assert.match(form, /onMounted\(/);
+    assert.match(form, /onUnmounted\(/);
+    assert.match(form, /isTravelActivityActive\(nowSec\.value\)/);
+});
+
+test('协议级测试、抓包 fixture 与复现工具齐备', () => {
+    for (const rel of [
+        'core/tests/travel-protocol.test.js',
+        'core/tests/travel-auto.test.js',
+        'core/tests/fixtures/travel-capture.json',
+        'tools/analyze-har-ws.js',
+        'tools/dump-activity-json.js',
+        'tools/build-travel-data.js',
+        'tools/summarize-travel-tree.js',
+    ]) {
+        assert.ok(fs.existsSync(path.join(REPO_ROOT, rel)), `缺少 ${rel}`);
+    }
+    assert.match(read('docs/travel-protocols.md'), /上线后实网修复/);
+});

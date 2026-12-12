@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SettingsState } from '@/stores/setting'
 import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isTravelActivityActive } from '@/utils/travel-activity-window'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -46,7 +46,18 @@ const emit = defineEmits<{
 }>()
 
 const settings = defineModel<AutomationSettingsFormModel>({ required: true })
-const travelActivityActive = computed(() => isTravelActivityActive())
+// 活动窗口要随时钟走：computed 依赖一个每分钟更新的响应式时钟，
+// 否则页面一直开着时跨过活动起止点，卡片不会自动出现/消失。
+const nowSec = ref(Date.now() / 1000)
+let travelWindowTimer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  travelWindowTimer = setInterval(() => { nowSec.value = Date.now() / 1000 }, 60_000)
+})
+onUnmounted(() => {
+  if (travelWindowTimer)
+    clearInterval(travelWindowTimer)
+})
+const travelActivityActive = computed(() => isTravelActivityActive(nowSec.value))
 const ripeningOnly = computed(() => ['normal_ripen', 'organic_ripen'].includes(settings.value.automation.fertilizer ?? 'none'))
 const ripeningEnabled = computed(() => ripeningOnly.value || settings.value.automation.fertilizer === 'smart')
 const ripeningFertilizerLabel = computed(() => settings.value.automation.fertilizer === 'normal_ripen' ? '普通化肥' : '有机化肥')
@@ -542,7 +553,7 @@ const ranchFeedStages = [
           </p>
         </section>
 
-        <section v-if="travelActivityActive" class="farm-card rounded-2xl p-4">
+        <section v-if="travelActivityActive && !inRanch" class="farm-card rounded-2xl p-4">
           <div class="mb-4 flex items-start gap-3">
             <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-900/25 dark:text-amber-400">
               <span class="i-carbon-settings-adjust text-xl" />
@@ -591,7 +602,7 @@ const ranchFeedStages = [
             />
             <BaseSwitch
               :model-value="!!settings.automation.travel_auto_guard_swap"
-              label="自动看护换岗"
+              label="守护中的狗先收回再出游，出发后自动补看护"
               :disabled="!settings.automation.travel_auto_enabled"
               @update:model-value="settings.automation.travel_auto_guard_swap = $event"
             />
