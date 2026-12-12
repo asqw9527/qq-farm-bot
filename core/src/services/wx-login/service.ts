@@ -21,9 +21,8 @@ const YYB_HOST = 'https://yybadaccess.3g.qq.com';
 const CALLBACK_URL = `${YYB_HOST}/syzslogin/syzs_oauth`;
 const LOGIN_BUFFER_URL = `${YYB_HOST}/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth`;
 const USER_INFO_URL = `${YYB_HOST}/pc_yyb/pcyyb_get_user_info`;
-/** 手游助手的网站应用 AppID；宿主 AppID 仍是 wxd44977328b36e647。 */
+/** 手游助手的网站应用 AppID。 */
 const OAUTH_APP_ID = 'wxef99873dbfab493c';
-const HOST_APP_ID = 'wxd44977328b36e647';
 const USER_AGENT = 'Mozilla/5.0';
 const LOGIN_BUFFER_ACCESS_KEY = 'wgrdg373hy26ww2';
 const DEFAULT_EXPIRES_IN_SECONDS = 30 * 86400;
@@ -242,38 +241,6 @@ function cleanCookieValue(value: unknown): string {
     return String(value || '').replace(/[\r\n;]/g, '');
 }
 
-/** 从 loginBuffer（base64 protobuf：1=ticket 2=device 3=hostAppId）读取宿主 AppID。 */
-function loginBufferHostAppId(loginBuffer: string): string {
-    if (!loginBuffer) return '';
-    let raw: Buffer;
-    try { raw = Buffer.from(loginBuffer, 'base64'); } catch { return ''; }
-    let offset = 0;
-    while (offset < raw.length) {
-        const tagByte = raw[offset++];
-        const field = tagByte >> 3;
-        const wire = tagByte & 7;
-        if (wire === 0) {
-            while (offset < raw.length && raw[offset] & 0x80) offset++;
-            offset++;
-            continue;
-        }
-        if (wire !== 2 || offset >= raw.length) return '';
-        let length = 0n;
-        let shift = 0n;
-        while (offset < raw.length) {
-            const byte = raw[offset++];
-            length |= BigInt(byte & 0x7f) << shift;
-            if (!(byte & 0x80)) break;
-            shift += 7n;
-        }
-        const size = Number(length);
-        if (!Number.isSafeInteger(size) || size < 0 || offset + size > raw.length) return '';
-        if (field === 3) return raw.subarray(offset, offset + size).toString('utf8');
-        offset += size;
-    }
-    return '';
-}
-
 /** 用 openid + access_token 换 loginBuffer（应用宝与手游助手共用该端点与签名）。 */
 async function requestLoginBuffer(identity: CallbackCredential): Promise<string> {
     const payload = JSON.stringify({
@@ -312,11 +279,8 @@ async function requestLoginBuffer(identity: CallbackCredential): Promise<string>
     const value = (Array.isArray(snake) ? snake[0] : undefined) || (Array.isArray(camel) ? camel[0] : undefined) || '';
     const loginBuffer = typeof value === 'string' ? value.trim() : '';
     if (!loginBuffer) throw new Error('WeChat login buffer response is invalid');
-    const hostAppId = loginBufferHostAppId(loginBuffer);
-    // 解析不出来不算失败（老票据可能未带该字段）；一旦声明了宿主就必须与应用宝宿主一致。
-    if (hostAppId && hostAppId !== HOST_APP_ID) {
-        throw new Error(`WeChat login buffer host mismatch (${hostAppId})`);
-    }
+    // 不对票据里的宿主字段做固定值校验：gameassist 票据声明的宿主就是手游助手
+    // AppID（wxef99873dbfab493c），与应用宝不同属正常；原生协议层按票据自洽解析。
     return loginBuffer;
 }
 
