@@ -20,7 +20,7 @@ const { createQixiActivityService } = require('./activity-center/qixi');
 const { createQingMeiActivityService } = require('./activity-center/qingmei');
 const { createPetDiaryService } = require('./activity-center/pet-diary');
 const { createYishuHuanfuActivityService } = require('./activity-center/yishuhuanfu');
-const { createTravelService } = require('./activity-center/travel');const { createYishuHuanfuActivityService } = require('./activity-center/yishuhuanfu');
+const { createTravelService } = require('./activity-center/travel');
 const {
     createEmptyCharityRedFlowerState,
     loadCharityRedFlowerState,
