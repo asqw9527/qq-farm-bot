@@ -5,6 +5,17 @@ import api, { getApiErrorMessage } from '@/api'
 type RanchFeedStage = 'any' | 'longest' | 'to_production' | 'near_harvest'
 
 export interface AutomationConfig {
+  // 川蜀纪行 · 宠物旅行（2026-12-11 ~ 2027-01-09）限时自动化开关。
+  travel_auto_enabled?: boolean
+  travel_auto_claim_letter?: boolean
+  travel_auto_claim_settle?: boolean
+  travel_auto_claim_pass?: boolean
+  travel_auto_start_trip?: boolean
+  travel_auto_buy_food?: boolean
+  travel_auto_buy_allow_gold?: boolean
+  travel_auto_buy_allow_coupon?: boolean
+  travel_auto_buy_allow_diamond?: boolean
+  travel_auto_guard_swap?: boolean
   // 以薯换福（2026-11-25 ~ 2026-12-09）自动动作与节流参数。
   yishu_claim_seed?: boolean
   yishu_share?: boolean

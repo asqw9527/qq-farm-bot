@@ -9,6 +9,7 @@ const { createConfigStorage } = require('./config-storage');
 const { storageError } = require('../../services/json-db');
 const { parseHourOfDay } = require('../../utils/hour-of-day');
 const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation } = require('../../config/ranch-automation');
+const { normalizeTravelSwitches } = require('../../config/travel-activity-window');
 
 const STORE_FILE: string = getDataFile('store.json');
 const ACCOUNTS_FILE: string = getDataFile('accounts.json');
@@ -80,6 +81,18 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         fertilizer_land_types: [...DEFAULT_FERTILIZER_LAND_TYPES],
         fertilizer_smart_seconds: 300,
         skip_own_weed_bug: true,
+        // 川蜀纪行 · 宠物旅行：限时活动的写动作主开关默认关；子开关保持可用，
+        // 开启主开关后即可按粒度调整。购买货币默认只允许金币。
+        travel_auto_enabled: false,
+        travel_auto_claim_letter: true,
+        travel_auto_claim_settle: true,
+        travel_auto_claim_pass: true,
+        travel_auto_start_trip: true,
+        travel_auto_buy_food: true,
+        travel_auto_buy_allow_gold: true,
+        travel_auto_buy_allow_coupon: false,
+        travel_auto_buy_allow_diamond: false,
+        travel_auto_guard_swap: true,
         show_manual_fertilizer: true,
         yishu_claim_seed: false,
         yishu_share: false,
@@ -534,6 +547,9 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
     if (src.autoAcceptHarvestStealSteal !== undefined && src.autoAcceptHarvestStealSteal !== null) {
         cfg.autoAcceptHarvestStealSteal = normalizeAutoAcceptHarvestStealSteal(src.autoAcceptHarvestStealSteal, cfg.autoAcceptHarvestStealSteal);
     }
+
+    // 限时活动结束后把历史开关归一化为关闭，配置保存时写回，定时任务也不会再被拉起。
+    normalizeTravelSwitches(cfg.automation as Record<string, any>);
 
     return cfg;
 }

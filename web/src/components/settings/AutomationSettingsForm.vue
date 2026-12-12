@@ -2,6 +2,7 @@
 import type { SettingsState } from '@/stores/setting'
 import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
 import { computed } from 'vue'
+import { isTravelActivityActive } from '@/utils/travel-activity-window'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -45,6 +46,7 @@ const emit = defineEmits<{
 }>()
 
 const settings = defineModel<AutomationSettingsFormModel>({ required: true })
+const travelActivityActive = computed(() => isTravelActivityActive())
 const ripeningOnly = computed(() => ['normal_ripen', 'organic_ripen'].includes(settings.value.automation.fertilizer ?? 'none'))
 const ripeningEnabled = computed(() => ripeningOnly.value || settings.value.automation.fertilizer === 'smart')
 const ripeningFertilizerLabel = computed(() => settings.value.automation.fertilizer === 'normal_ripen' ? '普通化肥' : '有机化肥')
@@ -537,6 +539,86 @@ const ranchFeedStages = [
           </div>
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             到点之后每轮自动任务（10 分钟）按当日最高价卖薯；比价只读、不成交，最终价格以出售回包为准。自动卖薯会占用好友铺子当日额度。
+          </p>
+        </section>
+
+        <section v-if="travelActivityActive" class="farm-card rounded-2xl p-4">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-900/25 dark:text-amber-400">
+              <span class="i-carbon-settings-adjust text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">川蜀纪行 · 宠物旅行</h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">2026-12-11 ~ 2027-01-09 · 领奖、出游、看护换岗与行囊补给</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_enabled"
+              label="启用宠物旅行自动化"
+              @update:model-value="settings.automation.travel_auto_enabled = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_claim_letter"
+              label="自动领取宠物来信"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_claim_letter = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_claim_settle"
+              label="自动领取游历结算"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_claim_settle = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_claim_pass"
+              label="自动领取战令奖励"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_claim_pass = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_start_trip"
+              label="自动出发"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_start_trip = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_buy_food"
+              label="缺货时自动买行囊食物"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_buy_food = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_guard_swap"
+              label="自动看护换岗"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_guard_swap = $event"
+            />
+          </div>
+
+          <div v-if="settings.automation.travel_auto_enabled && settings.automation.travel_auto_buy_food" class="mt-3 rounded-lg bg-gray-50 p-3 space-y-3 dark:bg-gray-800/60">
+            <div class="text-sm text-gray-800 font-medium dark:text-gray-200">购买食物时允许使用的货币</div>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <BaseSwitch
+                :model-value="!!settings.automation.travel_auto_buy_allow_gold"
+                label="金币"
+                @update:model-value="settings.automation.travel_auto_buy_allow_gold = $event"
+              />
+              <BaseSwitch
+                :model-value="!!settings.automation.travel_auto_buy_allow_coupon"
+                label="点券"
+                @update:model-value="settings.automation.travel_auto_buy_allow_coupon = $event"
+              />
+              <BaseSwitch
+                :model-value="!!settings.automation.travel_auto_buy_allow_diamond"
+                label="钻石"
+                @update:model-value="settings.automation.travel_auto_buy_allow_diamond = $event"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+            只按服务端明确给出的状态发写请求，每 10 分钟一轮；活动结束后开关自动归一化为关闭。点券与钻石默认关闭。
           </p>
         </section>
       </div>
