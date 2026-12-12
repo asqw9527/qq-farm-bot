@@ -6,8 +6,8 @@ import { getNativeWxLoginCode } from './native-protocol';
  *
  * 背景：原实现借用 PC 应用宝内部 OAuth（pcyyb_oauth，AppID wxd44977328b36e647），
  * 该入口已对外部关闭，对任何 code 都返回 403 / -107 RC_NO_AUTH_ERR。
- * 手游助手与应用宝同宿主（hostAppId 同样是 wxd44977328b36e647），换到的
- * loginBuffer 与原原生协议完全兼容，因此只替换扫码/回调链路，其余保持不变。
+ * 手游助手（AppID wxef99873dbfab493c）共用 yybadaccess 的 loginBuffer 端点，
+ * 换到的票据与原原生协议完全兼容，因此只替换扫码/回调链路，其余保持不变。
  *
  * 对外 API（createQrSession / poll / confirm / issueCode / destroy）与
  * WxLoginSession 的公开字段均未改变，controller 与前端无需修改。
@@ -20,7 +20,6 @@ const YYB_HOST = 'https://yybadaccess.3g.qq.com';
 /** 手游助手回调端点（替代已关闭的 /pc_yyb/pcyyb_oauth）。 */
 const CALLBACK_URL = `${YYB_HOST}/syzslogin/syzs_oauth`;
 const LOGIN_BUFFER_URL = `${YYB_HOST}/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth`;
-const USER_INFO_URL = `${YYB_HOST}/pc_yyb/pcyyb_get_user_info`;
 /** 手游助手的网站应用 AppID。 */
 const OAUTH_APP_ID = 'wxef99873dbfab493c';
 const USER_AGENT = 'Mozilla/5.0';
@@ -284,45 +283,6 @@ async function requestLoginBuffer(identity: CallbackCredential): Promise<string>
     return loginBuffer;
 }
 
-/** 资料查询是 best effort，失败不影响取码。 */
-function extractUserInfoNickname(data: unknown): string | undefined {
-    if (!data || typeof data !== 'object') return undefined;
-    const info = data as Record<string, any>;
-    for (const key of ['nick_name', 'nickname', 'nickName']) {
-        const value = info[key];
-        if (typeof value === 'string' && value.trim()) return value.trim();
-    }
-    let nested = info.user_info;
-    if (typeof nested === 'string') {
-        try { nested = JSON.parse(nested); } catch { nested = undefined; }
-    }
-    return extractUserInfoNickname(nested);
-}
-
-async function fetchUserInfo(jar: CookieJar, openid: string, accessToken: string): Promise<unknown> {
-    const timestamp = String(Date.now());
-    const nonce = String(crypto.randomInt(0, 10000));
-    const requestId = String(crypto.randomInt(1000, 10000));
-    const signature = crypto.createHash('md5').update(`${timestamp}${nonce}`).digest('hex');
-    const response = await request(USER_INFO_URL, jar, {
-        headers: {
-            'Ual-Access-Access-Token': accessToken,
-            'Ual-Access-Login-Type': '2',
-            'Ual-Access-Openid': openid,
-            'Ual-Access-Businessid': 'pc_yyb',
-            'Ual-Access-Guid': 'web',
-            'Ual-Access-Nonce': nonce,
-            'Ual-Access-Requestid': requestId,
-            'Ual-Access-Signature': signature,
-            'Ual-Access-Timestamp': timestamp,
-        },
-    });
-    if (response.status < 200 || response.status >= 300) {
-        throw new Error(`Unable to obtain WeChat user info (HTTP ${response.status})`);
-    }
-    return JSON.parse(response.body.toString('utf8'));
-}
-
 export class WxLoginService {
     async createQrSession(): Promise<{ session: WxLoginSession; qr: Buffer }> {
         const jar = new CookieJar();
@@ -393,16 +353,11 @@ export class WxLoginService {
         if (!credential.accessToken) throw new Error('WeChat authorization callback did not provide access token');
         assertScope(credential.scope);
         const loginBuffer = await requestLoginBuffer(credential);
-        let userInfoNickname: string | undefined;
-        try {
-            const userInfo = await fetchUserInfo(session.cookies, credential.openid, credential.accessToken);
-            userInfoNickname = extractUserInfoNickname(userInfo);
-        } catch {
-            // best effort
-        }
         session.cookies.clear();
         session.openid = credential.openid;
-        session.nickname = userInfoNickname || credential.nickname;
+        // 昵称直接用回调凭据里的值：手游助手与参考项目一致，不再额外查询
+        // 应用宝业务域的 user_info（对该渠道票据不适用，且无超时会拖慢扫码）。
+        session.nickname = credential.nickname;
         session.loginBuffer = loginBuffer;
         return { openid: credential.openid, loginBuffer };
     }
