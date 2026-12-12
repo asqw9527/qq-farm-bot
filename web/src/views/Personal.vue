@@ -6,9 +6,10 @@ import FarmPanel from '@/components/FarmPanel.vue'
 import GiftCodeRedeemPanel from '@/components/GiftCodeRedeemPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import PetPanel from '@/components/PetPanel.vue'
+import PetTravelPanel from '@/components/pet/PetTravelPanel.vue'
 import TaskPanel from '@/components/TaskPanel.vue'
 
-type PersonalTab = 'farm' | 'pet' | 'bag' | 'task' | 'giftcode'
+type PersonalTab = 'farm' | 'pet' | 'pettravel' | 'bag' | 'task' | 'giftcode'
 
 const currentTab = ref<PersonalTab>('farm')
 
@@ -16,6 +17,7 @@ const currentTab = ref<PersonalTab>('farm')
 const tabPanels: Record<PersonalTab, any> = {
   farm: FarmPanel,
   pet: PetPanel,
+  pettravel: PetTravelPanel,
   bag: BagPanel,
   task: TaskPanel,
   giftcode: GiftCodeRedeemPanel,
@@ -37,6 +39,9 @@ watch(currentTab, (tab) => {
       </NTab>
       <NTab name="pet">
         <span class="inline-flex items-center gap-2"><span class="i-carbon-dog-walker" />宠物</span>
+      </NTab>
+      <NTab name="pettravel">
+        <span class="inline-flex items-center gap-2"><span class="i-carbon-map" />宠物出行</span>
       </NTab>
       <NTab name="bag">
         <span class="inline-flex items-center gap-2"><span class="i-carbon-box" />我的背包</span>
