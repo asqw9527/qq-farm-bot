@@ -7,6 +7,7 @@ import { qixiGameplay } from './qixi'
 import { stellarGameplay } from './stellar'
 import { weatherGameplay } from './weather'
 import { yishuHuanfuGameplay } from './yishuhuanfu'
+import { chuanshuGameplay } from './chuanshu'
 
 const gameplayModules: Record<ActivityGameplayKey, ActivityGameplayModule> = {
   muge: { key: 'muge', defaultTab: 'muge', tabs: ['muge'] },
@@ -20,6 +21,7 @@ const gameplayModules: Record<ActivityGameplayKey, ActivityGameplayModule> = {
   charity: charityGameplay,
   weather: weatherGameplay,
   yishuhuanfu: yishuHuanfuGameplay,
+  chuanshu: chuanshuGameplay,
 }
 
 function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayKey | null {
@@ -35,6 +37,8 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'charity'
   if (activity.detailTarget === 'yishuhuanfu')
     return 'yishuhuanfu'
+  if (activity.detailTarget === 'trip' || activity.detailTarget === 'pass' || activity.detailTarget === 'map' || activity.detailTarget === 'memory')
+    return 'chuanshu'
   if (activity.detailTarget === 'qixi')
     return 'qixi'
   if (activity.detailTarget === 'qingmei')
@@ -55,6 +59,8 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'charity'
   if (['2026111707', '2026111708', '2026111709'].some(id => activityIds.has(id)))
     return 'yishuhuanfu'
+  if (['2026122500', '2026122501'].some(id => activityIds.has(id)))
+    return 'chuanshu'
 
   const name = activity.name.trim()
   if (name.includes('雨落成诗'))
@@ -67,6 +73,8 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'charity'
   if (name.includes('以薯换福'))
     return 'yishuhuanfu'
+  if (name.includes('川蜀纪行'))
+    return 'chuanshu'
   if (/千星|星砂|星宿|节令/.test(name))
     return 'stellar'
   return null
