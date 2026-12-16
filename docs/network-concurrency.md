@@ -93,7 +93,7 @@ Gateway 是一条 WebSocket 长连接，所有业务共用它。这份文档说�
 
 ## 压力日志
 
-`Gateway 请求压力: ...` 只在队列里有**非 `background`** 请求时才打（`utils/request-pressure.ts`）。队列里只剩后台补数据是正常运行，不算拥塞。
+`Gateway 请求压力: ...` 只在队列里积压**至少 2 个非 `background`** 请求时才打（`utils/request-pressure.ts`）。队列里只剩后台补数据是正常运行；单个前台请求在途属于网关串行调度的常态，同样不算拥塞。
 
 `queuedMethods` 里的前缀标记：`!H:` 心跳、`!A:` ACE、无前缀前台、`#` 自己农场、`&` 好友农场、`~` 后台补数据。
 

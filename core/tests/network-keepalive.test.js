@@ -16,6 +16,7 @@ const {
 } = require('../dist/utils/keepalive-policy');
 const {
     REQUEST_PRESSURE_LOG_INTERVAL_MS,
+    MIN_BLOCKING_FOR_PRESSURE,
     countBlockingQueuedRequests,
     shouldLogRequestPressure,
 } = require('../dist/utils/request-pressure');
@@ -164,6 +165,14 @@ test('a background only backlog is not reported as gateway pressure', () => {
     assert.equal(countBlockingQueuedRequests(backgroundOnly), 0);
     assert.equal(shouldLogRequestPressure(backgroundOnly, 60000, 0), false);
     assert.equal(shouldLogRequestPressure([], 60000, 0), false);
+});
+
+test('a single blocking request is normal serialization and not reported as pressure', () => {
+    const queue = [{ requestClass: 'background' }, { requestClass: 'farm' }];
+
+    assert.equal(MIN_BLOCKING_FOR_PRESSURE, 2);
+    assert.equal(countBlockingQueuedRequests(queue), 1);
+    assert.equal(shouldLogRequestPressure(queue, 20000, 0), false);
 });
 
 test('undispatchable requests are reported once per throttle window', () => {
