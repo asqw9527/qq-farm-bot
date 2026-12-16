@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getNativeWxLoginCode } from './native-protocol';
+import { getGameassistDeviceCookies, seedDeviceCookies } from './device-identity';
 
 /**
  * 微信扫码登录（gameassist / 腾讯手游助手渠道）。
@@ -22,7 +23,14 @@ const CALLBACK_URL = `${YYB_HOST}/syzslogin/syzs_oauth`;
 const LOGIN_BUFFER_URL = `${YYB_HOST}/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth`;
 /** 手游助手的网站应用 AppID。 */
 const OAUTH_APP_ID = 'wxef99873dbfab493c';
-const USER_AGENT = 'Mozilla/5.0';
+/**
+ * 官方手游助手客户端 UA（2026-12-15 抓包）。网关会校验请求形态，
+ * 随机 UA / 纯 'Mozilla/5.0' 无法过 syzs_oauth 回调的设备校验。
+ */
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0 CefView/1.0 (Windows; en-us) SYZSAppClient/6.10.7110.578 Safari/537.36';
+const QR_REFERER = 'https://pc.syzs.qq.com/';
+const AUTH_REFERER = 'https://open.weixin.qq.com/';
+const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
 const LOGIN_BUFFER_ACCESS_KEY = 'wgrdg373hy26ww2';
 const DEFAULT_EXPIRES_IN_SECONDS = 30 * 86400;
 
@@ -286,8 +294,13 @@ async function requestLoginBuffer(identity: CallbackCredential): Promise<string>
 export class WxLoginService {
     async createQrSession(): Promise<{ session: WxLoginSession; qr: Buffer }> {
         const jar = new CookieJar();
-        // 手游助手渠道的 state 只接受纯数字，否则回调页直接报参数错误。
-        const state = String(Math.floor(Math.random() * 9e15) + 1e15);
+        // 关键：把官方客户端的整套 qq.com 设备身份 Cookie 预置进 CookieJar。
+        // open.weixin.qq.com 与 yybadaccess.3g.qq.com 同属 *.qq.com，后续请求会自动带上。
+        // 缺这套身份时同一 code 会被 syzs_oauth 网关判 403 -107 RC_NO_AUTH_ERR。
+        seedDeviceCookies(jar, getGameassistDeviceCookies());
+        // 网关要求 state 为官方形状的浮点数字串（官方 JS：100 * Math.random() 后 toFixed）。
+        // 纯整数 state 已被网关拒绝，必须保留小数位。
+        const state = (Math.random() * 100).toFixed(14);
         const redirect = `${CALLBACK_URL}?login_type=wx&domain=1&syzs_prefix=`;
         const params = new URLSearchParams({
             appid: OAUTH_APP_ID,
@@ -299,11 +312,19 @@ export class WxLoginService {
             self_redirect: 'true',
             style: 'black',
         });
-        const page = await request(`${QR_CONNECT_URL}?${params}`, jar);
+        const page = await request(`${QR_CONNECT_URL}?${params}`, jar, {
+            headers: {
+                'User-Agent': USER_AGENT,
+                'Referer': QR_REFERER,
+                'Accept': BROWSER_ACCEPT,
+            },
+        });
         if (page.status < 200 || page.status >= 300) throw new Error(`Unable to create WeChat QR session (HTTP ${page.status})`);
         const uuid = /\/connect\/qrcode\/([^"'>\s]+)/.exec(page.body.toString('utf8'))?.[1];
         if (!uuid) throw new Error('Unable to parse the WeChat QR session');
-        const qr = await request(`${QR_IMAGE_BASE}${encodeURIComponent(uuid)}`, jar);
+        const qr = await request(`${QR_IMAGE_BASE}${encodeURIComponent(uuid)}`, jar, {
+            headers: { 'User-Agent': USER_AGENT, 'Referer': QR_REFERER },
+        });
         if (qr.status < 200 || qr.status >= 300) throw new Error(`Unable to download WeChat QR image (HTTP ${qr.status})`);
         return { session: { cookies: jar, uuid, state }, qr: qr.body };
     }
@@ -337,8 +358,26 @@ export class WxLoginService {
             code: session.oauthCode,
             state: session.state || '',
         });
-        const callback = await request(`${CALLBACK_URL}?${params}`, session.cookies);
+        const callback = await request(`${CALLBACK_URL}?${params}`, session.cookies, {
+            headers: {
+                'sec-ch-ua': '"Not(A:Brand";v="8", "Chromium";v="144"',
+                'sec-ch-ua-mobile': '?0',
+                'sec-ch-ua-platform': '"Windows"',
+                'upgrade-insecure-requests': '1',
+                'User-Agent': USER_AGENT,
+                'Accept': BROWSER_ACCEPT,
+                'Referer': AUTH_REFERER,
+                'Accept-Language': 'en-US,en;q=0.9',
+                'Sec-Fetch-Site': 'same-site',
+                'Sec-Fetch-Mode': 'navigate',
+                'Sec-Fetch-Dest': 'iframe',
+                'Priority': 'u=0, i',
+            },
+        });
         if (callback.status < 200 || callback.status >= 400) {
+            // 诊断：腾讯回调 403 时必须保留响应体（含 errcode / 风控提示），否则无法区分风控与会话失效。
+            const preview = callback.body.toString('utf8').slice(0, 4000);
+            console.error(`[wx-login] syzs_oauth callback HTTP ${callback.status}: ${preview}`);
             throw new Error(`WeChat authorization callback failed (HTTP ${callback.status})`);
         }
         const text = callback.body.toString('utf8');
