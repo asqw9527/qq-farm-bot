@@ -93,6 +93,9 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         travel_auto_buy_allow_coupon: false,
         travel_auto_buy_allow_diamond: false,
         travel_auto_guard_swap: true,
+        // 图鉴进度 / 文创藏品自动写动作默认关，用户按需开启；30 分钟节流。
+        travel_auto_claim_book_progress: false,
+        travel_auto_activate_collection: false,
         show_manual_fertilizer: true,
         yishu_claim_seed: false,
         yishu_share: false,

@@ -14,6 +14,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'unlock-card': [string]
   'load-holders': [string]
+  'claim-progress': [target: number]
 }>()
 
 /** 旅行纪念两个分册：明信片册 / 文创藏品（游戏里就是这两个 tab） */
@@ -327,7 +328,12 @@ function stars(count: number) {
           </div>
         </header>
         <ul class="rewards">
-          <li v-for="row in activity?.collection.rewards ?? []" :key="row.target" class="rewards__row">
+          <li
+            v-for="row in activity?.collection.rewards ?? []"
+            :key="row.target"
+            class="rewards__row"
+            :class="{ 'is-claimed': row.state === 'claimed', 'is-claimable': row.state === 'claimable' }"
+          >
             <span class="rewards__icon">{{ row.item.name.slice(0, 1) }}</span>
             <div class="rewards__text">
               <b>{{ row.item.name }}</b>
@@ -335,7 +341,17 @@ function stars(count: number) {
             </div>
             <div class="rewards__need">
               <b>{{ row.target }} 种</b>
-              <small>{{ row.state === 'claimable' ? '可领取' : '未达成' }}</small>
+              <small v-if="row.state === 'claimed'">已领取</small>
+              <button
+                v-else-if="row.state === 'claimable'"
+                type="button"
+                class="rewards__claim"
+                :disabled="!!pending?.claimBookProgress"
+                @click="emit('claim-progress', row.target)"
+              >
+                {{ pending?.claimBookProgress ? '领取中' : '领取' }}
+              </button>
+              <small v-else>未达成</small>
             </div>
           </li>
         </ul>
@@ -879,6 +895,35 @@ function stars(count: number) {
 .rewards__need small {
   font-size: 10.5px;
   color: var(--ui-subtle);
+}
+/* 图鉴进度奖励三态：已领绿、可领高亮、未达成灰 */
+.rewards__row.is-claimed .rewards__need small {
+  color: var(--ui-primary);
+  font-weight: 700;
+}
+.rewards__row.is-claimed .rewards__icon {
+  color: #fff;
+  border-color: var(--ui-primary);
+  background: var(--ui-primary);
+}
+.rewards__claim {
+  min-width: 42px;
+  padding: 2px 9px;
+  border: 1px solid var(--ui-primary);
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--ui-primary);
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+.rewards__claim:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.rewards__claim:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .diary-empty {
   display: flex;

@@ -235,7 +235,7 @@ export interface TravelInviteDto {
 export interface TravelCollectionRewardDto {
   target: number
   item: TravelItemDto
-  state: 'claimable' | 'locked'
+  state: 'claimed' | 'claimable' | 'locked'
 }
 
 export interface TravelActivityDto {
@@ -722,6 +722,25 @@ export const useTravelStore = defineStore('travel', () => {
     }, () => load(id, true))
   }
 
+  /** 领取四川图鉴进度档位奖励（CardBookService.ClaimBookProgressReward）。 */
+  function claimBookProgress(accountId: string, target: number) {
+    const id = String(accountId || '')
+    return mutate('claimBookProgress', async () => {
+      const response = await api.post('/api/activity-center/travel/book-progress/claim', { target }, {
+        headers: { 'x-account-id': id },
+        skipErrorToast: true,
+      } as any)
+      const result = payload<{ ok: boolean, alreadyClaimed?: boolean, items?: Array<{ id: string, count: number, name: string }> }>(response)
+      if (result.alreadyClaimed) {
+        toast.success('该档位已领取')
+      } else {
+        const gained = (result.items || []).map(item => `${item.name || '道具'} ×${item.count}`).join('、')
+        toast.success(gained ? `已领取图鉴进度奖励：${gained}` : '已领取图鉴进度奖励')
+      }
+      return result
+    }, () => load(id, true))
+  }
+
   return {
     activity,
     pass,
@@ -744,6 +763,7 @@ export const useTravelStore = defineStore('travel', () => {
     replyInvite,
     claimPass,
     claimInitial,
+    claimBookProgress,
     claimLetter,
     claimSettle,
     buyFood,

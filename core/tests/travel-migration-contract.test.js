@@ -20,7 +20,7 @@ const TRAVEL_METHODS = [
     'getTravelCardHolders', 'claimTravelPass', 'placeTravelItem', 'sendTravelInvite',
     'acceptTravelInvite', 'refuseTravelInvite', 'claimTravelInitialItem',
     'claimTravelLetter', 'claimTravelSettle', 'buyTravelFood', 'unlockTravelCard',
-    'withdrawTravelDog', 'deployTravelDog',
+    'withdrawTravelDog', 'deployTravelDog', 'getBookProgress', 'claimBookProgressReward',
 ];
 
 const TRAVEL_SWITCHES = [
@@ -28,6 +28,7 @@ const TRAVEL_SWITCHES = [
     'travel_auto_claim_pass', 'travel_auto_start_trip', 'travel_auto_buy_food',
     'travel_auto_buy_allow_gold', 'travel_auto_buy_allow_coupon',
     'travel_auto_buy_allow_diamond', 'travel_auto_guard_swap',
+    'travel_auto_claim_book_progress', 'travel_auto_activate_collection',
 ];
 
 const TRAVEL_ROUTES = [
@@ -36,6 +37,8 @@ const TRAVEL_ROUTES = [
     '/api/activity-center/travel/diaries',
     '/api/activity-center/travel/pass',
     '/api/activity-center/travel/pass/claim',
+    '/api/activity-center/travel/book-progress',
+    '/api/activity-center/travel/book-progress/claim',
     '/api/activity-center/travel/place',
     '/api/activity-center/travel/invite/send',
     '/api/activity-center/travel/invite/accept',
@@ -50,7 +53,7 @@ const TRAVEL_ROUTES = [
     '/api/activity-center/travel/card/holders',
 ];
 
-test('worker 的 API 分发覆盖全部 17 个旅行方法', () => {
+test('worker 的 API 分发覆盖全部旅行方法', () => {
     const src = read('core/src/core/worker.ts');
     const cases = new Set([...src.matchAll(/case '([^']+)'/g)].map(match => match[1]));
     for (const method of TRAVEL_METHODS) {

@@ -25,6 +25,15 @@ const TRAVEL_CHECK_PHASE_MS = 3 * 60 * 1000;
 const TRAVEL_INITIAL_DELAY_MS = 170_000;
 const STEP_SPACER_MS = 800;
 const MAX_LETTER_CLAIMS_PER_TICK = 5;
+/** 一轮最多领几个图鉴进度档位（档位一共 5 个，留有余量但不失控）。 */
+const MAX_BOOK_PROGRESS_CLAIMS_PER_TICK = 5;
+/** 一轮最多激活几件文创藏品（只做 0→1 激活，不做升星）。 */
+const MAX_COLLECTION_ACTIVATIONS_PER_TICK = 6;
+/**
+ * 图鉴进度 / 藏品激活是「有就领一次、之后靠 claimed/star 去重」的低频动作，
+ * 但读取快照本身要发 GetCardBook / GetCollections。用进程内节流：距上次检查不足这个间隔就整块跳过。
+ */
+const COLLECT_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 /** 食物商店货币 → 允许自动购买的开关。1001 金币 / 1002 点券 / 1004 钻石（ItemInfo 实测）。 */
 const CURRENCY_SWITCH: Record<string, string> = {
@@ -43,6 +52,8 @@ const TRAVEL_AUTOMATION_KEYS = [
     'travel_auto_claim_settle',
     'travel_auto_claim_pass',
     'travel_auto_start_trip',
+    'travel_auto_claim_book_progress',
+    'travel_auto_activate_collection',
 ] as const;
 
 /** 川蜀纪行窗口：未开始或已结束都不排程任何旅行写动作。 */
@@ -163,6 +174,12 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         placeTravelItem,
         withdrawTravelDog,
         deployTravelDog,
+        getBookProgress,
+        claimBookProgressReward,
+        getCollectionActivationCandidates,
+        activateCollection,
+        // 图鉴/藏品低频检查的进程级时间戳对象（worker 传），失败/无变化时也按间隔推进。
+        collectCheckState,
         getServerTimeSec,
         log,
         sleep: pause = sleep,
@@ -181,7 +198,7 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         skipLogged.set(key, day);
         tlog(message, 'skip', { action: key, ...meta });
     };
-    const summary: any = { letters: 0, settle: 0, pass: 0, bought: 0, trip: 0, guard: 0, errors: 0 };
+    const summary: any = { letters: 0, settle: 0, pass: 0, trip: 0, guard: 0, bookProgress: 0, collections: 0, bought: 0, errors: 0 };
     const run = async (title: string, action: string, fn: () => Promise<any>) => {
         try {
             return await fn();
@@ -277,6 +294,67 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         }
     }
 
+    // 3.5) 图鉴进度自动领取 + 文创藏品自动激活（低频区块，共用一次节流）。
+    //      这两类都是「有就做一次、之后靠服务端 claimed/star 去重」的动作，
+    //      但读快照本身要发 GetCardBook / GetCollections，故按进程级时间戳节流，
+    //      避免每 10 分钟都打这两个只读接口（网关限流主因）。
+    const wantBookClaim = automation.travel_auto_claim_book_progress === true && getBookProgress && claimBookProgressReward;
+    const wantCollectionActivate = automation.travel_auto_activate_collection === true && getCollectionActivationCandidates && activateCollection;
+    if (wantBookClaim || wantCollectionActivate) {
+        const nowMs = Date.now();
+        const lastCheck = number(collectCheckState?.lastAt);
+        if (collectCheckState && nowMs - lastCheck < COLLECT_CHECK_INTERVAL_MS) {
+            skip('collect-throttled', '图鉴进度/藏品激活距上次检查不足 30 分钟，跳过本轮');
+        } else {
+            // 推进时间戳：即便本轮读失败也按间隔前进，避免异常时每轮都重试打接口。
+            if (collectCheckState) collectCheckState.lastAt = nowMs;
+
+            if (wantBookClaim) {
+                const progress = await run('读取图鉴进度', 'read-book-progress', () => getBookProgress());
+                const claimable = (progress?.claimable || [])
+                    .map((target: any) => Number(target))
+                    .filter((target: number) => Number.isFinite(target) && target > 0)
+                    .slice(0, MAX_BOOK_PROGRESS_CLAIMS_PER_TICK);
+                if (!claimable.length) {
+                    skip('no-book-progress', `图鉴进度已收集 ${number(progress?.owned)} 种，暂无达标未领的档位`);
+                } else {
+                    for (const target of claimable) {
+                        const result = await run(`领取图鉴进度档位 ${target}`, 'claim-book-progress', () => claimBookProgressReward(target));
+                        if (!result) break;
+                        summary.bookProgress++;
+                        const rewardText = (result.items || []).map((item: any) => `${item.name || item.id}×${item.count}`).join('、');
+                        tlog(`已领取图鉴进度档位 ${target}${rewardText ? `（${rewardText}）` : ''}${result.alreadyClaimed ? '（服务端已领）' : ''}`, 'success', {
+                            action: 'claim-book-progress', target,
+                        });
+                        await pause(STEP_SPACER_MS);
+                    }
+                }
+            }
+
+            if (wantCollectionActivate) {
+                const candidates = await run('读取文创藏品激活候选', 'read-collection-candidates', () => getCollectionActivationCandidates());
+                const list = (candidates || []).slice(0, MAX_COLLECTION_ACTIVATIONS_PER_TICK);
+                if (!list.length) {
+                    skip('no-collection-activate', '文创藏品暂无收集到且未激活的');
+                } else {
+                    for (const item of list) {
+                        const result = await run(`激活文创藏品「${item.name || item.id}」`, 'activate-collection', () => activateCollection({
+                            collectionId: item.id,
+                            expectedStarLevel: 0,
+                            expectedCosts: item.expectedCosts,
+                        }));
+                        if (!result) break;
+                        summary.collections++;
+                        tlog(`已激活文创藏品「${item.name || item.id}」`, 'success', {
+                            action: 'activate-collection', collectionId: String(item.id),
+                        });
+                        await pause(STEP_SPACER_MS);
+                    }
+                }
+            }
+        }
+    }
+
     // 4) 自动出游。
     if (automation.travel_auto_start_trip === true) {
         const traveling = isTraveling(state);
@@ -304,7 +382,7 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         }
     }
 
-    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、异常 ${summary.errors}`,
+    tlog(`宠物旅行自动化本轮结束：领信 ${summary.letters}、结算 ${summary.settle}、战令 ${summary.pass}、图鉴档位 ${summary.bookProgress}、藏品激活 ${summary.collections}、购买 ${summary.bought}、出发 ${summary.trip}、换岗 ${summary.guard}、异常 ${summary.errors}`,
         summary.errors ? 'error' : 'ok', summary);
     return { skipped: false, ...summary };
 }
@@ -480,6 +558,8 @@ async function startTrip(automation: any, deps: any, initialState: any, ctx: any
 
 let travelAutomation: any = null;
 let lastIntervalMs = 0;
+/** 图鉴进度/藏品激活低频检查的进程级时间戳，避免每轮都打 GetCardBook / GetCollections。 */
+const collectCheckState = { lastAt: 0 };
 
 /** 单轮定时器回调：注入 worker 进程内的旅行服务（连接上下文由 sendMsgAsync 持有）。 */
 async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<void> {
@@ -509,6 +589,17 @@ async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<vo
             placeTravelItem: (input: any) => service.placeTravelItem(undefined, input),
             withdrawTravelDog: () => service.withdrawTravelDog(),
             deployTravelDog: (dogId: unknown) => service.deployTravelDog(undefined, dogId),
+            getBookProgress: () => service.getBookProgress(),
+            claimBookProgressReward: (target: unknown) => service.claimBookProgressReward(undefined, target),
+            getCollectionActivationCandidates: () => {
+                const collections = require('./collections');
+                return collections.getActivationCandidates();
+            },
+            activateCollection: (input: any) => {
+                const collections = require('./collections');
+                return collections.operateCollections('upgrade', input);
+            },
+            collectCheckState,
             getServerTimeSec,
             log,
         });

@@ -106,6 +106,10 @@ function loadCardHolders(cardId: string) {
     return
   travelStore.loadCardHolders(accountId(), cardId)
 }
+/** 图鉴进度：领取达标档位的收集奖励 */
+function claimProgress(target: number) {
+  travelStore.claimBookProgress(accountId(), target)
+}
 function joinPartner(partner: { uid: string, inviteCode: string, nickname: string }) {
   companion.value = partner
   activeTab.value = 'trip'
@@ -190,6 +194,7 @@ function claimInitial() {
         :pending="pendingMap"
         @unlock-card="unlockCard"
         @load-holders="loadCardHolders"
+        @claim-progress="claimProgress"
       />
     </div>
   </div>

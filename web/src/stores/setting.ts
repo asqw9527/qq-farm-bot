@@ -16,6 +16,8 @@ export interface AutomationConfig {
   travel_auto_buy_allow_coupon?: boolean
   travel_auto_buy_allow_diamond?: boolean
   travel_auto_guard_swap?: boolean
+  travel_auto_claim_book_progress?: boolean
+  travel_auto_activate_collection?: boolean
   // 以薯换福（2026-11-25 ~ 2026-12-09）自动动作与节流参数。
   yishu_claim_seed?: boolean
   yishu_share?: boolean

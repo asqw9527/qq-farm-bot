@@ -10,6 +10,8 @@ export function mountTravelActivityRoutes({ app, ctx, withAccount, mountGet }: A
     mountGet('/api/activity-center/travel/map', 'getTravelMap');
     mountGet('/api/activity-center/travel/diaries', 'getTravelDiaries');
     mountGet('/api/activity-center/travel/pass', 'getTravelPass');
+    // 图鉴进度只读快照（已收集种类 / 已领档位 / 可领档位），供前端刷新领取状态。
+    mountGet('/api/activity-center/travel/book-progress', 'getBookProgress');
     // 领取成长基金档位（operate_type 76，一次领掉全部可领档）。
     app.post('/api/activity-center/travel/pass/claim', withAccount((accountId: string) => (
         ctx.provider.claimTravelPass(accountId)
@@ -70,5 +72,10 @@ export function mountTravelActivityRoutes({ app, ctx, withAccount, mountGet }: A
     // 好友持有该明信片的数量（索要面板列「谁有这张卡」，只读不消耗次数）。
     app.get('/api/activity-center/travel/card/holders', withAccount((accountId: string, req: Request) => (
         ctx.provider.getTravelCardHolders(accountId, req.query?.cardId)
+    )));
+    // 领取四川图鉴进度奖励（CardBookService.ClaimBookProgressReward）：{target}，档位 5/10/20/30/40。
+    // 重复领取幂等：服务端已领时返回 alreadyClaimed，不视为失败。
+    app.post('/api/activity-center/travel/book-progress/claim', withAccount((accountId: string, req: Request) => (
+        ctx.provider.claimBookProgressReward(accountId, req.body?.target)
     )));
 }

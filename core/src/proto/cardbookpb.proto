@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package gamepb.cardbookpb;
 
+import "corepb.proto";
+
 // 明信片卡册（CardBookService）协议。
 //
 // 项目内没有官方 .proto，字段号来自 2026-12-11 的两份 WebSocket 抓包
@@ -28,6 +30,31 @@ message GetCardBookRequest {
 message GetCardBookReply {
     // 只下发已拥有的卡；卡册 0 张时回包就是 0 字节（早前的抓包实测）。
     repeated CardBookCard cards = 1;
+    // 图册进度状态：albums[].claimed 是已领取的进度档位门槛（5/10/20/30/40）。
+    // 2026-12-15 抓包与同源客户端 AlbumSnapshot 对齐：field 2 = albums。
+    repeated CardBookAlbum albums = 2;
+}
+
+message CardBookAlbum {
+    int32 book = 1;
+    repeated uint32 claimed = 2;
+}
+
+// ——— 图鉴进度奖励（CardBookService.ClaimBookProgressReward）———
+// 2026-12-15 抓包：点「四川图鉴进度」档位后发出，reward=档位门槛、book=图册 id（1）。
+message ClaimBookProgressRewardRequest {
+    int64 reward = 1;
+    int32 book = 2;
+}
+
+message ClaimBookProgressRewardReply {
+    repeated corepb.Item items = 1;
+    ClaimBookProgressAlbum album = 2;
+}
+
+message ClaimBookProgressAlbum {
+    int32 book = 1;
+    repeated uint32 claimed = 2;
 }
 
 message CardBookCard {

@@ -639,6 +639,8 @@ module.exports = {
     getTravelDiaries: travelService.getTravelDiaries,
     getTravelPass: travelService.getTravelPass,
     getTravelCardHolders: travelService.getTravelCardHolders,
+    getBookProgress: travelService.getBookProgress,
+    claimBookProgressReward: travelService.claimBookProgressReward,
     claimTravelPass: travelService.claimTravelPass,
     placeTravelItem: travelService.placeTravelItem,
     sendTravelInvite: travelService.sendTravelInvite,

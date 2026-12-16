@@ -970,6 +970,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getTravelDiaries',
     'getTravelPass',
     'getTravelCardHolders',
+    'getBookProgress',
     'getWeatherFriends',
     'getAutumnActivity',
     'getMugeActivity',
@@ -1401,6 +1402,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'getTravelCardHolders':
                     result = await require('../services/activity-center').getTravelCardHolders(args[0]);
+                    break;
+                case 'getBookProgress':
+                    result = await require('../services/activity-center').getBookProgress();
+                    break;
+                case 'claimBookProgressReward':
+                    result = await require('../services/activity-center').claimBookProgressReward(undefined, args[0]);
                     break;
                 case 'claimTravelPass':
                     result = await require('../services/activity-center').claimTravelPass();

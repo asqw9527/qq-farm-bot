@@ -24,6 +24,8 @@ const TRAVEL_AUTOMATION_SWITCHES = [
     'travel_auto_buy_allow_coupon',
     'travel_auto_buy_allow_diamond',
     'travel_auto_guard_swap',
+    'travel_auto_claim_book_progress',
+    'travel_auto_activate_collection',
 ] as const;
 
 /** 活动结束后把该活动的持久化开关全部归一化为关闭，防止历史配置再次拉起定时任务。 */

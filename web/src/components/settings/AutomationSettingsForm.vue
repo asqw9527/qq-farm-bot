@@ -589,6 +589,18 @@ const ranchFeedStages = [
               @update:model-value="settings.automation.travel_auto_claim_pass = $event"
             />
             <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_claim_book_progress"
+              label="自动领取图鉴进度奖励"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_claim_book_progress = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.travel_auto_activate_collection"
+              label="自动激活文创藏品"
+              :disabled="!settings.automation.travel_auto_enabled"
+              @update:model-value="settings.automation.travel_auto_activate_collection = $event"
+            />
+            <BaseSwitch
               :model-value="!!settings.automation.travel_auto_start_trip"
               label="自动出发"
               :disabled="!settings.automation.travel_auto_enabled"

@@ -296,6 +296,10 @@ function createDataProvider(options: DataProviderOptions) {
         getTravelCardHolders: (accountRef: string, cardId: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'getTravelCardHolders', cardId)
         ),
+        getBookProgress: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getBookProgress'),
+        claimBookProgressReward: (accountRef: string, target: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'claimBookProgressReward', target)
+        ),
         claimTravelPass: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelPass'),
         placeTravelItem: (accountRef: string, input: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'placeTravelItem', input)

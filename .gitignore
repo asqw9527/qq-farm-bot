@@ -13,8 +13,9 @@ core/data/
 # 账号文件加密密钥与迁移备份：绝不可提交，泄露即等于账号被接管
 accounts.key
 *.plain.bak
-# 测试运行时落在仓库根下的账号文件
+# 测试运行时落在仓库根下的账号文件（core/ 与仓库根各一份，均为加密凭据，不提交）
 core/virtual-accounts.json
+/virtual-accounts.json
 
 # Debug/test scripts
 core/scripts/

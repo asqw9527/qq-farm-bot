@@ -51,6 +51,9 @@ export interface AutomationConfig extends RanchAutomationConfig {
   travel_auto_buy_allow_coupon: boolean;
   travel_auto_buy_allow_diamond: boolean;
   travel_auto_guard_swap: boolean;
+  /** 图鉴进度 / 文创藏品自动动作，默认关；30 分钟节流，达标才领/激活。 */
+  travel_auto_claim_book_progress: boolean;
+  travel_auto_activate_collection: boolean;
   sell: boolean;
   fertilizer: FertilizerMode;
   fertilizer_multi_season: boolean;
