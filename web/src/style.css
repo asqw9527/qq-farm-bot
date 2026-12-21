@@ -382,11 +382,9 @@ textarea * {
 html,
 body {
   height: 100%;
-  width: 100%;
   margin: 0;
   padding: 0;
   overflow: hidden; /* App handles scrolling */
-  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   font-family: Inter, 'Microsoft YaHei', 'PingFang SC', ui-sans-serif, system-ui, sans-serif;
   letter-spacing: 0;
@@ -397,18 +395,6 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   font-weight: var(--fw-400);
-}
-
-/* iOS Safari 仍允许对静态文档做整页拖动，固定视口根节点才能彻底挡住左右/纵向空白。 */
-body {
-  position: fixed;
-  inset: 0;
-}
-
-#app {
-  height: 100%;
-  width: 100%;
-  overflow: hidden;
 }
 
 /* 未单独设置字重的强调文字跟随令牌，深色下同样减 40。 */

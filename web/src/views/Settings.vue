@@ -1664,7 +1664,7 @@ async function handleApplySystemUpdate(pullFirst: boolean) {
       if (data.data.job)
         toast.info('已开始更新，准备新版期间可以继续使用面板')
       else
-        toast.success('网页端和服务端均无需更新')
+        toast.success('服务端无需更新；网页端请手动上传构建产物')
     }
     else {
       updateActionError.value = getApiErrorMessage(data, '启动在线更新失败')

@@ -51,7 +51,7 @@ onBeforeUnmount(() => {
     <NMessageProvider placement="top-right" :max="4" keep-alive-on-hover>
       <NDialogProvider>
         <NNotificationProvider placement="top-right" :max="4">
-          <div class="app-shell h-full w-full overflow-hidden">
+          <div class="app-shell h-screen w-screen overflow-hidden">
             <RouterView />
             <PanelStatusBanner />
             <ToastContainer />

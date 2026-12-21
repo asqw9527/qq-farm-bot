@@ -479,13 +479,13 @@ function createSystemUpdateService(options: SystemUpdateServiceOptions = {}) {
             if (hashes) {
                 const live = runningComponents({ repoRoot: root, releasesDir, runtimeDir: envInfo.paths.runtimeDir });
                 const plan = compareComponents(hashes, live);
-                needsApply = plan.web || plan.backend;
-                const components = [plan.web && '网页端', plan.backend && '服务端'].filter(Boolean).join('和');
-                if (needsApply) updateHint = `${components}有新内容待生效，点击「应用更新」即可切换。`;
+                // 面板一键更新只切换服务端；网页端由本地构建后手动上传，避免在小内存服务器上触发 Vite 构建 OOM。
+                needsApply = plan.backend;
+                if (needsApply) updateHint = '服务端有新内容待生效，点击「应用更新」即可切换。';
                 hostMaintenance = hostMaintenanceMessage(plan.host);
             } else if (!deployBusy) {
                 needsApply = true;
-                updateHint = '点击「应用更新」准备所需文件，再检查网页端和服务端是否有更新。';
+                updateHint = '点击「应用更新」准备所需文件，再检查服务端是否有更新。';
             }
         }
         const canCheck = Boolean(!repo.detached && repo.upstream);
@@ -704,7 +704,7 @@ function createSystemUpdateService(options: SystemUpdateServiceOptions = {}) {
 
         const initialJob = await launchDetachedControlJob({
             envInfo,
-            args: ['update', 'all'],
+            args: ['update', 'backend'],
             jobIdPrefix: 'upd',
             phase: '正在准备更新',
             recentLine: '正在启动更新任务…',
