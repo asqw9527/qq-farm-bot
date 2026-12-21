@@ -76,6 +76,9 @@ const ranchSwitches = [
   ['ranch_fill_cans', '自动填充库存罐头'],
   ['ranch_feed_normal', '普通罐头', 'ranch_feed_normal_stage'],
   ['ranch_feed_organic', '有机罐头', 'ranch_feed_organic_stage'],
+  ['ranch_lab_auto', '自动培育闪耀幼崽（消耗松果/点券）'],
+  ['ranch_decor_place', '自动放置闪耀动物装扮'],
+  ['ranch_decor_gift', '自动领取闪耀礼包'],
   ['ranch_task', '自动领取任务奖励'],
   ['ranch_illustrated', '自动领取图鉴奖励'],
   ['ranch_share', '每日分享礼包'],
@@ -92,7 +95,9 @@ const ranchStrategies = [
   { label: '按已解锁等级', value: 'level' },
   { label: '指定动物', value: 'preferred' },
   { label: '优先背包幼崽', value: 'bag_priority' },
+  { label: '自动点亮巨大图鉴', value: 'giant_book' },
 ]
+const ranchFallbackStrategies = ranchStrategies.slice(0, 2)
 const ranchFeedStages = [
   { label: '可喂养时就用', value: 'any' },
   { label: '仅最长阶段', value: 'longest' },
@@ -151,15 +156,19 @@ const ranchFeedStages = [
             <h4 class="mb-2 text-sm font-bold">
               好友互动
             </h4>
+            <div class="automation-setting-item mb-2">
+              <BaseSwitch v-model="settings.automation.ranch_friend_enabled" label="开启好友牧场总开关" />
+            </div>
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div v-for="[key, label] in ranchFriendSwitches" :key="key" class="automation-setting-item">
-                <BaseSwitch v-model="settings.automation[key]" :label="label" />
+                <BaseSwitch v-model="settings.automation[key]" :label="label" :disabled="!settings.automation.ranch_friend_enabled" />
               </div>
             </div>
           </div>
           <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <BaseSelect v-model="settings.automation.ranch_strategy" label="养殖策略" :options="ranchStrategies" />
-            <BaseSelect v-if="settings.automation.ranch_strategy === 'bag_priority'" v-model="settings.automation.ranch_bag_fallback" label="同类幼崽用完后" :options="ranchStrategies.slice(0, 2)" />
+            <BaseSelect v-if="settings.automation.ranch_strategy === 'bag_priority'" v-model="settings.automation.ranch_bag_fallback" label="同类幼崽用完后" :options="ranchFallbackStrategies" />
+            <BaseSelect v-if="settings.automation.ranch_strategy === 'giant_book'" v-model="settings.automation.ranch_giant_book_fallback" label="无巨大图鉴目标时" :options="ranchFallbackStrategies" />
             <template v-if="settings.automation.ranch_strategy === 'preferred' || settings.automation.ranch_strategy === 'bag_priority' && settings.automation.ranch_bag_fallback === 'preferred'">
               <p v-if="ranchAnimalOptionsLoading" class="col-span-full text-sm text-gray-500 dark:text-gray-400" role="status">
                 正在读取牧场动物选项…
@@ -642,6 +651,44 @@ const ranchFeedStages = [
           </div>
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             只按服务端明确给出的状态发写请求，每 10 分钟一轮；活动结束后开关自动归一化为关闭。点券与钻石默认关闭。
+          </p>
+        </section>
+
+        <section class="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+          <div class="flex items-center gap-3">
+            <div class="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-300">
+              <span class="i-carbon-wine-bottle text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">琼酿换万金</h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">2026-12-18 ~ 2026-12-25 · 每日黑布林种子、三轮酿造与特惠商城</p>
+            </div>
+          </div>
+
+          <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <BaseSwitch
+              :model-value="!!settings.automation.qingmei_auto_claim_seed"
+              label="自动领取每日黑布林种子"
+              @update:model-value="settings.automation.qingmei_auto_claim_seed = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.qingmei_auto_brew_sell"
+              label="自动酿造并分享出售"
+              @update:model-value="settings.automation.qingmei_auto_brew_sell = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.qingmei_auto_buy_coupon"
+              label="自动用点券购买每日限购黑布林礼包"
+              @update:model-value="settings.automation.qingmei_auto_buy_coupon = $event"
+            />
+            <BaseSwitch
+              :model-value="!!settings.automation.qingmei_auto_buy_diamond"
+              label="自动用钻石购买永久限购黑布林礼包"
+              @update:model-value="settings.automation.qingmei_auto_buy_diamond = $event"
+            />
+          </div>
+          <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+            每 10 分钟一轮；点券与钻石购买涉及付费货币，默认关闭，价格与限购以后端实时校验为准。活动结束后开关自动归一化为关闭。
           </p>
         </section>
       </div>

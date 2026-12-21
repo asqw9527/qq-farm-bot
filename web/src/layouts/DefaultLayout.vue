@@ -90,7 +90,11 @@ useResizeObserver(scrollEl, measureScrollbar)
 
 <style scoped>
 .liquid-layout {
-  height: 100dvh;
+  height: 100%;
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 @media (prefers-reduced-motion: no-preference) {

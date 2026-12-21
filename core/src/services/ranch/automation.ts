@@ -11,6 +11,8 @@ const { inScene, isUnlocked } = require('./transport');
 const { loadRaw, isPendingShed, shedAwaitingActivation, snapshot, inventory, catalog, market, readMarketRotation, balance } = require('./state');
 const { cubMap, quantity } = require('./model');
 const { prepareAction, operate } = require('./actions');
+const { getGiantBookEntries } = require('./book');
+const { selectGiantBookTarget, resolveRanchAnimalStrategy } = require('./giant-book-target');
 const { getServerTimeSec, log, randomDelay } = require('../../utils/utils');
 const { getShopGoodsById } = require('../../config/gameConfig');
 const reservations = require('./operation-state');
@@ -66,13 +68,16 @@ const FRIEND_CONTROLS: Record<string, string> = {
     steal: 'ranch_friend_steal', produceFriend: 'ranch_friend_produce', cleanFriend: 'ranch_friend_clean',
     stroke: 'ranch_stroke', putMosquito: 'ranch_friend_mosquito',
 };
+const FRIEND_ACTION_KEYS = Object.values(FRIEND_CONTROLS);
+/** 好友牧场总开关只门控好友动作；关闭后保留子动作配置，重新打开即可恢复。 */
+const friendMasterOn = (auto = getAutomation()) => auto.ranch_friend_enabled === true;
 const enabled = (key: string) => getAutomation()[key] === true;
 function logCanFeed(canLabel: string, message: string, result: 'skipped' | 'ok'): void {
     log('牧场', `${canLabel}：${message}`, {
         module: 'ranch', event: 'ranch_feed', result, accountId: process.env.FARM_ACCOUNT_ID,
     });
 }
-const canInteract = (action: string) => enabled(FRIEND_CONTROLS[action]) && !interactions.getInteractionQuotaResetAt(action);
+const canInteract = (action: string) => friendMasterOn() && enabled(FRIEND_CONTROLS[action]) && !interactions.getInteractionQuotaResetAt(action);
 
 function wakeRanchCheck(key: string): void {
     if (enabled(key) && !cycleStartedAt && Date.now() >= retryAt) {
@@ -136,12 +141,19 @@ const due = (state: any) => !state.doneToday && Date.now() >= (state.nextCheckAt
 function getRoutineState(): any {
     if (!isUnlocked()) return { doneToday: true, nextCheckAt: Infinity };
     const auto = getAutomation();
-    const strokeReset = auto.ranch_stroke ? interactions.getInteractionQuotaResetAt('stroke') : 0;
-    const mosquitoReset = auto.ranch_friend_mosquito ? interactions.getInteractionQuotaResetAt('putMosquito') : 0;
-    const work = auto.ranch_stroke && !strokeReset || auto.ranch_friend_mosquito && !mosquitoReset
+    const friendOn = friendMasterOn(auto);
+    const strokeReset = friendOn && auto.ranch_stroke ? interactions.getInteractionQuotaResetAt('stroke') : 0;
+    const mosquitoReset = friendOn && auto.ranch_friend_mosquito ? interactions.getInteractionQuotaResetAt('putMosquito') : 0;
+    // 总开关关闭时，好友子动作即使仍为 true 也不能排入巡查。
+    const friendWork = friendOn && (
+        auto.ranch_stroke && !strokeReset
+        || auto.ranch_friend_mosquito && !mosquitoReset
+        || auto.ranch_friend_steal || auto.ranch_friend_produce || auto.ranch_friend_clean
+    );
+    const work = friendWork
         || RANCH_SWITCH_KEYS.some((key: string) => ![
             'ranch_task', 'ranch_illustrated', 'ranch_share', 'ranch_daily_benefit', 'ranch_activate_shed', 'ranch_grass_buy',
-            'ranch_market_organic', ...RANCH_MARKET_SWITCH_KEYS, 'ranch_stroke', 'ranch_friend_mosquito',
+            'ranch_market_organic', ...RANCH_MARKET_SWITCH_KEYS, 'ranch_friend_enabled', ...FRIEND_ACTION_KEYS,
         ].includes(key) && auto[key]);
     const routineDue = work || auto.ranch_activate_shed && shedCheckPending || auto.ranch_illustrated && pendingBookKinds.size > 0
         || auto.ranch_task && due(daily.getTaskRoutineState()) || auto.ranch_share && due(daily.getShareRoutineState())
@@ -154,7 +166,7 @@ function getRoutineState(): any {
 }
 
 function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number): any {
-    const strategy = settings.ranch_strategy === 'bag_priority' ? settings.ranch_bag_fallback : settings.ranch_strategy;
+    const strategy = resolveRanchAnimalStrategy(settings);
     const preferred = kind === 1 ? settings.ranch_coop_animal : settings.ranch_shed_animal;
     const candidates = goods.filter(good => good.available && good.animal?.enable_flag
         && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚') && good.price.id === 1007 && BigInt(good.price.count) > 0n);
@@ -376,6 +388,45 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                 }
             });
 
+            await phase('lab', async () => {
+                if (!enabled('ranch_lab_auto')) return;
+                const lab = require('./lab');
+                const info = await lab.getLabInfo(raw);
+                if (!info.active || info.remaining <= 0) return;
+                const plan = lab.buildLabAutoPlan(info.animals);
+                const used = Number(info.freeUsed || 0) + Number(info.paidUsed || 0);
+                const total = Number(info.freeTotal || 0) + Number(info.paidTotal || 0);
+                for (let index = used; index < plan.length && index < total; index++) {
+                    const target = plan[index];
+                    if (!target) break;
+                    checkpoint();
+                    const progressed = await act('ranch_lab_auto', 'research', { animalId: target.id }, undefined,
+                        `lab:${info.resetTimeMs}:${index}`, Number(target.shineItemId));
+                    if (!progressed) break;
+                }
+            });
+
+            await phase('decor-place', async () => {
+                if (!enabled('ranch_decor_place')) return;
+                const decor = require('./decor');
+                const panel = await decor.getRanchDecorPanel(raw);
+                let remaining = panel.limit - panel.placedCount;
+                if (remaining <= 0 || !panel.available.length) return;
+                for (const candidate of decor.sortPlaceCandidates(panel.available)) {
+                    if (remaining <= 0) break;
+                    if (await act('ranch_decor_place', 'placeDecor', { uid: candidate.uid })) remaining--;
+                }
+            });
+
+            await phase('decor-gift', async () => {
+                if (!enabled('ranch_decor_gift')) return;
+                const decor = require('./decor');
+                const panel = await decor.getRanchDecorPanel(raw);
+                for (const entry of panel.placed.filter((row: any) => row.pendingGifts > 0)) {
+                    await act('ranch_decor_gift', 'claimDecorReward', { slot: entry.slot });
+                }
+            });
+
             // 成熟动物腾栏后，在补栏前核对一次。让路时保留尚未核对的图鉴。
             for (const kind of ['normal', 'giant'] as const) {
                 if (!enabled('ranch_illustrated') || !pendingBookKinds.delete(kind)) continue;
@@ -424,8 +475,44 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
                 if (purchasePens.length) await phase('buy', async () => {
                     checkpoint();
                     const shop = await catalog(raw, 5);
+                    // 自动点亮巨大图鉴：只按官方图鉴顺序追未达成「巨无霸」的目标；
+                    // 读取失败时跳过本轮补栏，不回退购买以免按不完整信息消耗金券。
+                    let giantBookEntries: any[] | null = null;
+                    if (auto.ranch_strategy === 'giant_book') {
+                        try {
+                            giantBookEntries = await getGiantBookEntries();
+                        }
+                        catch (cause: any) {
+                            log('牧场', `自动点亮巨大图鉴读取失败，本轮跳过补栏：${cause?.message || cause}`, { module: 'ranch', event: 'ranch_giant_book_read', result: 'error' });
+                            return;
+                        }
+                        checkpoint();
+                    }
+                    const targetsByKind = new Map<number, any>();
+                    const loggedKinds = new Set<number>();
                     for (const pen of purchasePens) {
-                        const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type);
+                        const kind = Number(pen.ranch.husbandry_type);
+                        let selected: any;
+                        if (giantBookEntries) {
+                            if (!targetsByKind.has(kind)) targetsByKind.set(kind, selectGiantBookTarget(giantBookEntries, shop.goods, kind));
+                            const target = targetsByKind.get(kind);
+                            selected = target ? target.good : selectAnimal(shop.goods, auto, kind);
+                            if (!loggedKinds.has(kind)) {
+                                loggedKinds.add(kind);
+                                const kindName = kind === 1 ? '窝' : '棚';
+                                if (target) {
+                                    const targetName = target.good.animal?.name || target.entry?.name || '目标动物';
+                                    log('牧场', `自动点亮巨大图鉴：${kindName}补栏目标为${targetName}`, { module: 'ranch', event: 'ranch_giant_book_target', result: 'ok' });
+                                }
+                                else {
+                                    const fallbackName = auto.ranch_giant_book_fallback === 'preferred' ? '按指定动物' : '按等级优先';
+                                    log('牧场', `自动点亮巨大图鉴：${kindName}没有当前可购买的未点亮目标，回退为${fallbackName}`, { module: 'ranch', event: 'ranch_giant_book_target', result: 'skipped' });
+                                }
+                            }
+                        }
+                        else {
+                            selected = selectAnimal(shop.goods, auto, kind);
+                        }
                         if (!selected || !bagFirst && !await placeCubs(pen, selected.animal.id)) continue;
                         const id = quantity(pen.instance_id);
                         const count = affordable(selected, Math.min(vacancies(id), selected.maxCount, selected.remaining ?? Infinity));

@@ -23,6 +23,7 @@ const { checkDailyShareStatus, getShareDailyState } = require('../services/share
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { startYishuTimer } = require('../services/yishuhuanfu-auto');
 const { startTravelTimer } = require('../services/travel-auto');
+const { startQingMeiTimer } = require('../services/qingmei-auto');
 const { resetSessionGains, recordOperation, initStatsWithPersistence, saveStats } = require('../services/stats');
 const { initStatusBar, setStatusPlatform, statusData } = require('../services/status');
 const { setRecordGoldExpHook } = require('../services/status');
@@ -515,6 +516,7 @@ function startBusinessLoops(): void {
     startMysteryShopTimer();
     startYishuTimer(workerScheduler, () => loginReady);
     startTravelTimer(workerScheduler, () => loginReady);
+    startQingMeiTimer(workerScheduler, () => loginReady);
 }
 
 function runMysteryShopTick(): Promise<void> {
@@ -614,6 +616,7 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
             startMysteryShopTimer();
             startYishuTimer(workerScheduler, () => loginReady);
             startTravelTimer(workerScheduler, () => loginReady);
+            startQingMeiTimer(workerScheduler, () => loginReady);
         }
     }
 
@@ -961,6 +964,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getCurrentCharityRedFlowerActivity',
     'getCurrentWeatherActivity',
     'getCurrentQingMeiActivity',
+    'getQingMeiMallOffers',
     'getCurrentYishuHuanfuActivity',
     'getPetDiary',
     'getPetDiaryRecords',
@@ -1258,6 +1262,12 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getCurrentQingMeiActivity':
                     result = await require('../services/activity-center').getCurrentQingMeiActivity();
                     break;
+                case 'getQingMeiMallOffers':
+                    result = await require('../services/activity-center').getQingMeiMallOffers();
+                    break;
+                case 'purchaseQingMeiMallOffer':
+                    result = await require('../services/activity-center').purchaseQingMeiMallOffer(args[0]);
+                    break;
                 case 'claimQingMeiDailySeed':
                     result = await require('../services/activity-center').claimQingMeiDailySeed();
                     break;
@@ -1390,6 +1400,13 @@ async function handleApiCall(msg: any): Promise<void> {
                 // 川蜀纪行 · 宠物旅行：服务层签名首参为 accountId 占位，worker 侧传 undefined。
                 case 'getTravelActivity':
                     result = await require('../services/activity-center').getTravelActivity();
+                    break;
+                // 分区只读：首屏 trip 与按需 memory，避免一次并发读压满网关触发心跳掉线。
+                case 'getTravelActivityTrip':
+                    result = await require('../services/activity-center').getTravelActivity('trip');
+                    break;
+                case 'getTravelActivityMemory':
+                    result = await require('../services/activity-center').getTravelActivity('memory');
                     break;
                 case 'getTravelMap':
                     result = await require('../services/activity-center').getTravelMap();

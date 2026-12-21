@@ -33,6 +33,8 @@ const TRAVEL_SWITCHES = [
 
 const TRAVEL_ROUTES = [
     '/api/activity-center/travel',
+    '/api/activity-center/travel/trip',
+    '/api/activity-center/travel/memory',
     '/api/activity-center/travel/map',
     '/api/activity-center/travel/diaries',
     '/api/activity-center/travel/pass',

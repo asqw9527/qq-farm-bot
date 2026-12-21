@@ -1082,6 +1082,9 @@ async function handleBatchAddKnownFriendGids() {
                   <span v-if="getFriendGold(friend) > 0" class="f-tag f-tag--gold" :title="`金币 ${getFriendGold(friend).toLocaleString('zh-CN')}`">
                     <span class="i-fas-coins" />{{ formatFriendGold(friend.gold) }}
                   </span>
+                  <span v-if="Number(friend.intimacy || 0) > 0" class="f-tag f-tag--intimacy" title="来自好友列表的亲密度">
+                    ♡ 亲密度 {{ friend.intimacy }}
+                  </span>
                   <span
                     v-for="tag in friendActionTags(friend)"
                     :key="tag.kind"
@@ -1642,6 +1645,11 @@ async function handleBatchAddKnownFriendGids() {
 .f-tag--gold {
   color: var(--ui-warning);
   background: var(--ui-warning-soft);
+}
+
+.f-tag--intimacy {
+  color: var(--ui-violet);
+  background: var(--ui-violet-soft);
 }
 
 .f-tag--blocked {

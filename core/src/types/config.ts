@@ -54,6 +54,11 @@ export interface AutomationConfig extends RanchAutomationConfig {
   /** 图鉴进度 / 文创藏品自动动作，默认关；30 分钟节流，达标才领/激活。 */
   travel_auto_claim_book_progress: boolean;
   travel_auto_activate_collection: boolean;
+  /** 琼酿换万金：领种子/酿造出售默认开，涉及付费货币的商城购买默认关。 */
+  qingmei_auto_claim_seed: boolean;
+  qingmei_auto_brew_sell: boolean;
+  qingmei_auto_buy_coupon: boolean;
+  qingmei_auto_buy_diamond: boolean;
   sell: boolean;
   fertilizer: FertilizerMode;
   fertilizer_multi_season: boolean;

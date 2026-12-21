@@ -144,9 +144,25 @@ export const useFarmStore = defineStore('farm', () => {
     lands.value = applyLandOverlay(mergeLandUpdateList(lands.value, updatedLands))
   }
 
+  const pendingLandsFetches = new Map<string, Promise<boolean>>()
+
   async function fetchLands(accountId: string) {
-    if (!accountId)
+    const key = String(accountId || '')
+    if (!key)
       return false
+    const pending = pendingLandsFetches.get(key)
+    if (pending)
+      return pending
+    const request = fetchLandsOnce(key).finally(() => {
+      if (pendingLandsFetches.get(key) === request)
+        pendingLandsFetches.delete(key)
+      loading.value = pendingLandsFetches.size > 0
+    })
+    pendingLandsFetches.set(key, request)
+    return request
+  }
+
+  async function fetchLandsOnce(accountId: string) {
     const sequence = ++landRequestSequence
     loading.value = true
     loaded.value = false
@@ -179,10 +195,8 @@ export const useFarmStore = defineStore('farm', () => {
       return false
     }
     finally {
-      if (sequence === landRequestSequence) {
+      if (sequence === landRequestSequence)
         loaded.value = true
-        loading.value = false
-      }
     }
   }
 

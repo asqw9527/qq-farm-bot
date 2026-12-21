@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
 
-export type RanchView = 'overview' | 'mall' | 'animals' | 'facilities' | 'shop' | 'market' | 'bag' | 'tasks' | 'illustrated' | 'friends' | 'activities' | 'cans'
+export type RanchView = 'overview' | 'mall' | 'animals' | 'facilities' | 'shop' | 'market' | 'bag' | 'tasks' | 'illustrated' | 'friends' | 'activities' | 'cans' | 'lab' | 'decor'
 export interface RanchItem { id: number, name: string, count: string, image: string }
 export interface RanchQuote {
   action: string
@@ -42,10 +42,13 @@ export const useRanchStore = defineStore('ranch', () => {
   const current = (id: string, version: number) => id === owner && version === generation
     && String(localStorage.getItem('current_account_id') || '') === id
 
+  let inflightFetch: { key: string, promise: Promise<void> } | null = null
+
   function reset(accountId = '') {
     generation++
     owner = accountId
     lastQuery = null
+    inflightFetch = null
     state.value = null
     loading.value = false
     busy.value = false
@@ -53,9 +56,7 @@ export const useRanchStore = defineStore('ranch', () => {
     notice.value = ''
   }
 
-  async function load(accountId: string, view: RanchView, shopId?: number, hostGid?: string) {
-    if (owner !== accountId)
-      reset(accountId)
+  async function doLoad(accountId: string, view: RanchView, shopId?: number, hostGid?: string) {
     const version = ++generation
     lastQuery = { accountId, view, shopId, hostGid }
     loading.value = true
@@ -77,6 +78,22 @@ export const useRanchStore = defineStore('ranch', () => {
       if (current(accountId, version))
         loading.value = false
     }
+  }
+
+  async function load(accountId: string, view: RanchView, shopId?: number, hostGid?: string) {
+    if (owner !== accountId)
+      reset(accountId)
+    // 同一账号、同一视图的请求还在路上时复用，避免连续点刷新把后端队列越堆越长。
+    const key = `${accountId}|${view}|${shopId ?? ''}|${hostGid ?? ''}`
+    if (inflightFetch?.key === key)
+      return inflightFetch.promise
+    const promise = doLoad(accountId, view, shopId, hostGid)
+    inflightFetch = { key, promise }
+    void promise.finally(() => {
+      if (inflightFetch?.promise === promise)
+        inflightFetch = null
+    })
+    return promise
   }
 
   async function reload(accountId: string, overrides?: { hostGid?: string }) {

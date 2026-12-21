@@ -7,6 +7,9 @@ import type { ActivityRouteContext } from './types';
  */
 export function mountTravelActivityRoutes({ app, ctx, withAccount, mountGet }: ActivityRouteContext): void {
     mountGet('/api/activity-center/travel', 'getTravelActivity');
+    // 分区只读接口：首屏 trip 轻量分区 / memory 分区，避免一次并发读压满网关触发心跳掉线。
+    mountGet('/api/activity-center/travel/trip', 'getTravelActivityTrip');
+    mountGet('/api/activity-center/travel/memory', 'getTravelActivityMemory');
     mountGet('/api/activity-center/travel/map', 'getTravelMap');
     mountGet('/api/activity-center/travel/diaries', 'getTravelDiaries');
     mountGet('/api/activity-center/travel/pass', 'getTravelPass');

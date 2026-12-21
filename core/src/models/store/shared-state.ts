@@ -8,8 +8,9 @@ const { getDataFile, ensureDataDir } = require('../../config/runtime-paths');
 const { createConfigStorage } = require('./config-storage');
 const { storageError } = require('../../services/json-db');
 const { parseHourOfDay } = require('../../utils/hour-of-day');
-const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation } = require('../../config/ranch-automation');
+const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation, migrateRanchFriendMasterAutomation } = require('../../config/ranch-automation');
 const { normalizeTravelSwitches } = require('../../config/travel-activity-window');
+const { normalizeQingMeiSwitches } = require('../../config/qingmei-activity-window');
 
 const STORE_FILE: string = getDataFile('store.json');
 const ACCOUNTS_FILE: string = getDataFile('accounts.json');
@@ -96,6 +97,11 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         // 图鉴进度 / 文创藏品自动写动作默认关，用户按需开启；30 分钟节流。
         travel_auto_claim_book_progress: false,
         travel_auto_activate_collection: false,
+        // 琼酿换万金：免费收益默认开，点券/钻石购买默认关。
+        qingmei_auto_claim_seed: true,
+        qingmei_auto_brew_sell: true,
+        qingmei_auto_buy_coupon: false,
+        qingmei_auto_buy_diamond: false,
         show_manual_fertilizer: true,
         yishu_claim_seed: false,
         yishu_share: false,
@@ -310,7 +316,7 @@ function normalizeIntervals(intervals: Partial<IntervalConfig> | undefined): Int
 
 function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFIG): AccountConfig {
     const srcAutomation = (base && base.automation && typeof base.automation === 'object')
-        ? migrateRanchMarketAutomation(base.automation)
+        ? migrateRanchFriendMasterAutomation(migrateRanchMarketAutomation(base.automation))
         : {} as Partial<AutomationConfig>;
     const automation: AutomationConfig = { ...DEFAULT_ACCOUNT_CONFIG.automation };
     for (const key of Object.keys(automation) as Array<keyof AutomationConfig>) {
@@ -388,7 +394,7 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
         if (src.automation.ranch_activate_shed === undefined && src.automation.ranch_upgrade === false && src.automation.ranch_buy === false) {
             cfg.automation.ranch_activate_shed = false;
         }
-        for (const [k, v] of Object.entries(migrateRanchMarketAutomation(src.automation))) {
+        for (const [k, v] of Object.entries(migrateRanchFriendMasterAutomation(migrateRanchMarketAutomation(src.automation)))) {
             if (!ALLOWED_AUTOMATION_KEYS.has(k)) continue;
             if (k === 'fertilizer') {
                 cfg.automation.fertilizer = normalizeFertilizerMode(v, cfg.automation.fertilizer);
@@ -553,6 +559,7 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
 
     // 限时活动结束后把历史开关归一化为关闭，配置保存时写回，定时任务也不会再被拉起。
     normalizeTravelSwitches(cfg.automation as Record<string, any>);
+    normalizeQingMeiSwitches(cfg.automation as Record<string, any>);
 
     return cfg;
 }

@@ -86,8 +86,8 @@ function submitGrass(count: number) {
             </p>
           </div>
 
-          <div v-if="!f.active && f.moduleType === 7" class="facility__upgrade">
-            {{ f.canActivate ? '可解锁' : Number(state?.level) < 21 ? '牧场 21 级解锁' : '等待牧场开放' }}
+          <div v-if="!f.active && (f.moduleType === 7 || f.moduleType === 10)" class="facility__upgrade">
+            {{ f.canActivate ? '可解锁' : Number(state?.level) < (Number(f.moduleType) === 10 ? 26 : 21) ? `牧场 ${Number(f.moduleType) === 10 ? 26 : 21} 级解锁` : '等待牧场开放' }}
           </div>
           <div v-else-if="f.active && f.upgradeState" class="facility__upgrade">
             <span class="i-carbon-time" aria-hidden="true" />
@@ -107,7 +107,7 @@ function submitGrass(count: number) {
           </p>
 
           <footer v-if="f.canActivate" class="facility__foot">
-            <NButton size="small" type="primary" :disabled="disabled" @click="request('activateShed', { facilityId: f.id })">
+            <NButton size="small" type="primary" :disabled="disabled" @click="request('activateFacility', { facilityId: f.id })">
               解锁
             </NButton>
           </footer>

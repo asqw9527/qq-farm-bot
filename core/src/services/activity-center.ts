@@ -325,6 +325,8 @@ const {
 
 const {
     getCurrentQingMeiActivity,
+    getQingMeiMallOffers,
+    purchaseQingMeiMallOffer,
     claimQingMeiDailySeed,
     startQingMeiBrew,
     continueQingMeiBrew,
@@ -349,6 +351,7 @@ const {
     activityWindowIsActive,
     serializeMutation,
     getActivityCenterSnapshot,
+    getUserState: getNetworkUserState,
 });
 
 function readBagBalances(bagReply: any, currencyIds: string[]): Map<string, string> {
@@ -609,6 +612,8 @@ module.exports = {
     lightConstellation,
     claimSolarTerm,
     getCurrentQingMeiActivity,
+    getQingMeiMallOffers,
+    purchaseQingMeiMallOffer,
     claimQingMeiDailySeed,
     startQingMeiBrew,
     continueQingMeiBrew,

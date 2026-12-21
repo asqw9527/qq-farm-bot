@@ -378,7 +378,17 @@ export class WxLoginService {
             // 诊断：腾讯回调 403 时必须保留响应体（含 errcode / 风控提示），否则无法区分风控与会话失效。
             const preview = callback.body.toString('utf8').slice(0, 4000);
             console.error(`[wx-login] syzs_oauth callback HTTP ${callback.status}: ${preview}`);
-            throw new Error(`WeChat authorization callback failed (HTTP ${callback.status})`);
+            let bizCode = '';
+            try {
+                const parsed = JSON.parse(preview);
+                bizCode = String(parsed?.code ?? parsed?.errcode ?? '');
+            }
+            catch { /* 非 JSON 响应体不做解析 */ }
+            // -107 = RC_NO_AUTH_ERR（设备身份校验失败）：真实设备身份 Cookie 缺失或已失效。
+            const hint = bizCode === '-107' || /RC_NO_AUTH_ERR/.test(preview)
+                ? '：设备身份校验失败（-107），请重新抓包并导入本机真实设备身份 Cookie（tools/wx-import-identity.cjs）'
+                : '';
+            throw new Error(`WeChat authorization callback failed (HTTP ${callback.status}${bizCode ? `, bizCode=${bizCode}` : ''})${hint}`);
         }
         const text = callback.body.toString('utf8');
         let json: any = null;

@@ -18,6 +18,10 @@ export interface AutomationConfig {
   travel_auto_guard_swap?: boolean
   travel_auto_claim_book_progress?: boolean
   travel_auto_activate_collection?: boolean
+  qingmei_auto_claim_seed?: boolean
+  qingmei_auto_brew_sell?: boolean
+  qingmei_auto_buy_coupon?: boolean
+  qingmei_auto_buy_diamond?: boolean
   // 以薯换福（2026-11-25 ~ 2026-12-09）自动动作与节流参数。
   yishu_claim_seed?: boolean
   yishu_share?: boolean
@@ -45,7 +49,11 @@ export interface AutomationConfig {
   ranch_feed_normal_stage?: RanchFeedStage
   ranch_feed_organic?: boolean
   ranch_feed_organic_stage?: RanchFeedStage
+  ranch_lab_auto?: boolean
+  ranch_decor_place?: boolean
+  ranch_decor_gift?: boolean
   ranch_clean?: boolean
+  ranch_friend_enabled?: boolean
   ranch_stroke?: boolean
   ranch_friend_steal?: boolean
   ranch_friend_produce?: boolean
@@ -58,6 +66,7 @@ export interface AutomationConfig {
   ranch_check_minutes?: number
   ranch_strategy?: string
   ranch_bag_fallback?: string
+  ranch_giant_book_fallback?: string
   ranch_coop_animal?: number
   ranch_shed_animal?: number
   ranch_coop_cub_priority?: number[]

@@ -3,6 +3,7 @@ import { NTab } from 'naive-ui/es/tabs'
 import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import LimitedMallPanel from '@/components/commerce/LimitedMallPanel.vue'
 import MallCatalogPanel from '@/components/commerce/MallCatalogPanel.vue'
 import MysteryShopPanel from '@/components/commerce/MysteryShopPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
@@ -42,7 +43,8 @@ function selectTab(tab: MallTab) {
     </PageTabs>
 
     <MysteryShopPanel v-if="activeTab === 'mystery'" />
-    <MallCatalogPanel v-else :slot-type="activeTab === 'svip' ? 4 : activeTab === 'limited' ? 5 : 1" :props-shop="activeTab === 'props'" />
+    <LimitedMallPanel v-else-if="activeTab === 'limited'" />
+    <MallCatalogPanel v-else :slot-type="activeTab === 'svip' ? 4 : 1" :props-shop="activeTab === 'props'" />
   </div>
 </template>
 

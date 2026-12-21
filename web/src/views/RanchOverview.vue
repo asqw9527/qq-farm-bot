@@ -129,7 +129,7 @@ function facilityMeter(f: any) {
                   <span v-if="platformLabel" class="ov-presence__item">{{ platformLabel }}</span>
                 </div>
               </div>
-              <NButton circle quaternary :loading="loading" title="刷新牧场" aria-label="刷新牧场" @click="refresh">
+              <NButton circle quaternary :loading="loading" :disabled="loading" title="刷新牧场" aria-label="刷新牧场" @click="refresh">
                 <template #icon>
                   <span class="i-carbon-renew" />
                 </template>

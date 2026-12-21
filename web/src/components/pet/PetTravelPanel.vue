@@ -40,11 +40,34 @@ const selfName = computed(() => String(accountStore.currentAccount?.nick || acco
 
 const pendingMap = computed<Record<string, boolean>>(() => pending.value ?? {})
 
+/** memory 分区（地图 / 纪念 / 日记）按需串行加载；同一时刻只保留一个在途请求。 */
+let memoryRequest: Promise<boolean> | null = null
+
+async function loadMemorySection(id: string): Promise<boolean> {
+  if (!id)
+    return false
+  if (memoryRequest)
+    return memoryRequest
+  const task = (async () => {
+    if (!travelStore.activity || travelStore.loadedAccountId !== id)
+      await travelStore.load(id, true)
+    return travelStore.loadSection(id, 'memory')
+  })().finally(() => {
+    if (memoryRequest === task)
+      memoryRequest = null
+  })
+  memoryRequest = task
+  return task
+}
+
 async function refresh() {
   const id = accountId()
   if (!id)
     return
+  memoryRequest = null
   await travelStore.load(id, true)
+  if (activeTab.value === 'map' || activeTab.value === 'memory' || activeTab.value === 'diary')
+    await loadMemorySection(id)
 }
 
 refresh()
@@ -52,7 +75,13 @@ refresh()
 watch(currentAccountId, () => {
   companion.value = null
   activeTab.value = 'trip'
+  memoryRequest = null
   void refresh()
+})
+
+watch(activeTab, (tab) => {
+  if ((tab === 'map' || tab === 'memory' || tab === 'diary') && accountId())
+    void loadMemorySection(accountId())
 })
 
 function place(input: { foodId: string, foodCount?: number, toyId: string, dogId: string, companionUid?: string, inviteCode?: string }) {

@@ -332,6 +332,21 @@ function payload<T>(response: any): T {
   return response.data.data as T
 }
 
+/**
+ * 分区字段白名单：分区接口返回完整 DTO 骨架，但未读的分组是空值，
+ * 二次加载只按当前分区白名单合并，避免把别的 tab 已加载的数据冲成空。
+ */
+const SECTION_FIELDS = {
+  trip: [
+    'trip', 'settlePending', 'level', 'exp', 'nextLevelExp', 'levelSkills',
+    'guardDogId', 'dogs', 'foods', 'toys', 'letters', 'wallet', 'invites', 'capabilities',
+  ],
+  memory: [
+    'activityId', 'groupId', 'title', 'serverTime', 'beginTime', 'endTime', 'active',
+    'cities', 'diaries', 'collection', 'collections', 'cardChip', 'cardQuota', 'letterTemplates',
+  ],
+} as const
+
 function failMessage(error: unknown): string {
   const value = (error as ActivityRecord)?.response as ActivityRecord | undefined
   const data = (value?.data ?? {}) as ActivityRecord
@@ -394,46 +409,100 @@ export const useTravelStore = defineStore('travel', () => {
     pending.value = { ...pending.value, [key]: value }
   }
 
+  /** 首屏 trip 在途 Promise 与发起账号：并发触发只复用同一请求，不重复打网关。 */
+  let pendingLoad: { accountId: string, promise: Promise<boolean> } | null = null
+
   async function load(accountId: string, force = false) {
     const id = String(accountId || '').trim()
     if (!id)
       return false
     if (!force && loadedAccountId.value === id && activity.value)
       return true
-    const version = ++sequence
-    loading.value = true
-    error.value = ''
+    if (pendingLoad && pendingLoad.accountId === id)
+      return pendingLoad.promise
+    const task = (async () => {
+      const version = ++sequence
+      loading.value = true
+      error.value = ''
+      try {
+        // 首屏只拉 trip 分区（GetTravelInfo / Bag / GetDogInfo + 邀请名单），
+        // memory 分区在切到地图/纪念/日记 tab 时再按需加载，避免全量并发压满网关。
+        const response = await api.get('/api/activity-center/travel/trip', {
+          headers: { 'x-account-id': id },
+          skipErrorToast: true,
+        } as any)
+        if (version !== sequence)
+          return false
+        const next = payload<Partial<TravelActivityDto>>(response)
+        const previous = activity.value
+        let merged: TravelActivityDto
+        if (previous && loadedAccountId.value === id) {
+          merged = { ...previous }
+          for (const key of SECTION_FIELDS.trip)
+            (merged as any)[key] = (next as any)[key]
+        }
+        else {
+          merged = next as TravelActivityDto
+        }
+        // 网关限流时 invites.degraded=true 且名单为空，沿用同账号上一次名单。
+        if (next.invites?.degraded && previous && loadedAccountId.value === id) {
+          if (!next.invites.sent.length)
+            merged.invites = { ...merged.invites, sent: previous.invites.sent }
+          if (!next.invites.received.length)
+            merged.invites = { ...merged.invites, received: previous.invites.received }
+        }
+        activity.value = merged
+        loadedAccountId.value = id
+        letterLog.value = readLetterLog(id)
+        return true
+      }
+      catch (loadError) {
+        if (version === sequence)
+          error.value = failMessage(loadError)
+        return false
+      }
+      finally {
+        if (version === sequence)
+          loading.value = false
+      }
+    })()
+    pendingLoad = { accountId: id, promise: task }
+    try { return await task }
+    finally {
+      if (pendingLoad?.promise === task)
+        pendingLoad = null
+    }
+  }
+
+  /** 按需加载 memory 分区（游历地图 / 旅行纪念 / 游历日记），按白名单合并不冲掉 trip 字段。 */
+  async function loadSection(accountId: string, section: 'memory'): Promise<boolean> {
+    const id = String(accountId || '').trim()
+    if (!id)
+      return false
+    if (!activity.value || loadedAccountId.value !== id)
+      await load(id, true)
+    const version = sequence
     try {
-      const response = await api.get('/api/activity-center/travel', {
+      const path = section === 'memory'
+        ? '/api/activity-center/travel/memory'
+        : '/api/activity-center/travel/trip'
+      const response = await api.get(path, {
         headers: { 'x-account-id': id },
         skipErrorToast: true,
       } as any)
-      if (version !== sequence)
+      if (version !== sequence || loadedAccountId.value !== id || !activity.value)
         return false
-      const next = payload<TravelActivityDto>(response)
-      // 后台把邀请列表读失败时（网关限流，实测刚发完邀请紧接着刷新会整段读不到）
-      // next.invites 是空数组，直接覆盖会让「好友」瞬间清零、要点手工刷新才回来。
-      // 这种情况下同一个账号沿用上一次的名单，其它字段仍用新的。
-      const previous = activity.value
-      if (next.invites?.degraded && previous && loadedAccountId.value === id) {
-        if (!next.invites.sent.length)
-          next.invites.sent = previous.invites.sent
-        if (!next.invites.received.length)
-          next.invites.received = previous.invites.received
-      }
-      activity.value = next
-      loadedAccountId.value = id
-      letterLog.value = readLetterLog(id)
+      const next = payload<Partial<TravelActivityDto>>(response)
+      const merged = { ...activity.value }
+      for (const key of SECTION_FIELDS[section])
+        (merged as any)[key] = (next as any)[key]
+      activity.value = merged
       return true
     }
     catch (loadError) {
       if (version === sequence)
         error.value = failMessage(loadError)
       return false
-    }
-    finally {
-      if (version === sequence)
-        loading.value = false
     }
   }
 
@@ -757,6 +826,7 @@ export const useTravelStore = defineStore('travel', () => {
     settlePending,
     claimableCount,
     load,
+    loadSection,
     loadPass,
     place,
     sendInvite,
