@@ -24,11 +24,12 @@ const LOGIN_BUFFER_URL = `${YYB_HOST}/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth
 /** 手游助手的网站应用 AppID。 */
 const OAUTH_APP_ID = 'wxef99873dbfab493c';
 /**
- * 官方手游助手客户端 UA（2026-12-15 抓包）。网关会校验请求形态，
+ * 官方手游助手客户端 UA（2026-12-21 抓包）。网关会校验请求形态，
  * 随机 UA / 纯 'Mozilla/5.0' 无法过 syzs_oauth 回调的设备校验。
+ * UA 版本需与设备 Cookie 里的 androws_version 保持一致，否则回调判 -107。
  */
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0 CefView/1.0 (Windows; en-us) SYZSAppClient/6.10.7110.578 Safari/537.36';
-const QR_REFERER = 'https://pc.syzs.qq.com/';
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0 CefView/1.0 (Windows; en-us) SYZSAppClient/6.10.7710.597 Safari/537.36';
+const QR_REFERER = 'https://pcnew.syzs.qq.com/';
 const AUTH_REFERER = 'https://open.weixin.qq.com/';
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
 const LOGIN_BUFFER_ACCESS_KEY = 'wgrdg373hy26ww2';

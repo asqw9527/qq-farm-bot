@@ -115,7 +115,7 @@ test('createQrSession 注入设备 Cookie、state 为浮点串、带官方 UA/Re
         assert.match(session.state, /^\d+\.\d{14}$/, 'state 必须是官方浮点串');
         const page = calls[0];
         assert.equal(new URL(page.url).pathname, '/connect/qrconnect');
-        assert.equal(page.headers.get('referer'), 'https://pc.syzs.qq.com/');
+        assert.equal(page.headers.get('referer'), 'https://pcnew.syzs.qq.com/');
         assert.match(page.headers.get('user-agent'), /SYZSAppClient/);
         const cookie = page.headers.get('cookie') || '';
         assert.match(cookie, /guid=579a8196/, '必须注入 guid 设备身份');
