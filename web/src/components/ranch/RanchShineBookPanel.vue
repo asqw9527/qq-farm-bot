@@ -14,7 +14,7 @@ const animals = computed(() => shine.value?.animals || [])
 const buffs = computed(() => shine.value?.buffs || [])
 
 function claim() {
-  void request('claimIllustrated', { kind: 'shine' })
+  void request('claimIllustrated', { kind: 'shiny' })
 }
 </script>
 
