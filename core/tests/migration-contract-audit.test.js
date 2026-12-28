@@ -90,3 +90,39 @@ test('物品配置中的全部种子图标均能在本地资源中找到', () =>
     assert.match(gameConfig.getItemImageById(20017), /\/20017\.png$/);
     assert.match(gameConfig.getItemImageById(40017), /\/40017\.png$/);
 });
+
+test('前端引用的活动静态资源与资源清单文件均存在', () => {
+    const webRoot = path.join(ROOT, '..', 'web');
+    const missingRefs = [];
+    for (const dir of ['src', 'public']) {
+        const base = path.join(webRoot, dir);
+        function walk(current) {
+            for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+                const full = path.join(current, entry.name);
+                if (entry.isDirectory()) { walk(full); continue; }
+                if (!/\.(ts|vue|css)$/.test(entry.name)) continue;
+                const txt = fs.readFileSync(full, 'utf8');
+                for (const m of txt.matchAll(/['"`](\/activity-assets\/[^'"`?\s${}]+)['"`]/g)) {
+                    if (!fs.existsSync(path.join(webRoot, 'public', m[1]))) {
+                        missingRefs.push(`${path.relative(webRoot, full)} -> ${m[1]}`);
+                    }
+                }
+            }
+        }
+        walk(base);
+    }
+    assert.deepEqual(missingRefs, []);
+
+    const assetBase = path.join(SRC, 'gameConfig/seed_images_named');
+    const missingListed = [];
+    for (const name of fs.readdirSync(assetBase).filter(n => n.endsWith('.json'))) {
+        const data = JSON.parse(fs.readFileSync(path.join(assetBase, name), 'utf8'));
+        const entries = Array.isArray(data) ? data : (data.entries || []);
+        for (const entry of entries) {
+            if (entry.file && !fs.existsSync(path.join(assetBase, entry.file))) {
+                missingListed.push(`${name} -> ${entry.file}`);
+            }
+        }
+    }
+    assert.deepEqual(missingListed, []);
+});
