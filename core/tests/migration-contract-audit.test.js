@@ -1,0 +1,76 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const ROOT = path.join(__dirname, '..');
+const DIST = path.join(ROOT, 'dist');
+const SRC = path.join(ROOT, 'src');
+const activityCenter = require(path.join(DIST, 'services/activity-center'));
+const collections = require(path.join(DIST, 'services/collections'));
+const workerApiSrc = fs.readFileSync(path.join(DIST, 'core/worker-api.js'), 'utf8');
+const dpSrc = fs.readFileSync(path.join(SRC, 'runtime/data-provider.ts'), 'utf8');
+
+function readSource(rel) {
+    return fs.readFileSync(path.join(ROOT, rel), 'utf8');
+}
+
+test('活动中心导出节令答题、批量领取、青梅商城与衣衫换符探测接口', () => {
+    assert.equal(typeof activityCenter.answerSolarTerm, 'function');
+    assert.equal(typeof activityCenter.claimClaimableSolarTerms, 'function');
+    assert.equal(typeof activityCenter.getQingMeiMallOffers, 'function');
+    assert.equal(typeof activityCenter.probeYishuHuanfuShop, 'function');
+});
+
+test('藏品配置热重载函数已导出且可执行', () => {
+    assert.equal(typeof collections.reloadCollectionsConfigs, 'function');
+    assert.doesNotThrow(() => collections.reloadCollectionsConfigs());
+});
+
+test('worker-api 调用的所有服务方法均存在，且无本地未实现的摆放道具命令', () => {
+    const re = /require\('(\.\.\/services\/[^']+)'\)\.(\w+)/g;
+    const missing = [];
+    let count = 0;
+    let m;
+    while ((m = re.exec(workerApiSrc))) {
+        const mod = require(path.resolve(DIST, 'core', m[1]));
+        count += 1;
+        if (typeof mod[m[2]] !== 'function') missing.push(`${m[1]}.${m[2]}`);
+    }
+    assert.ok(count > 140, `预期 140 个以上服务调用，实际 ${count}`);
+    assert.deepEqual(missing, []);
+    assert.match(workerApiSrc, /case 'answerSolarTerm':/);
+    assert.match(workerApiSrc, /case 'getQingMeiMallOffers':/);
+    assert.match(workerApiSrc, /case 'probeYishuHuanfuShop':/);
+    assert.ok(!workerApiSrc.includes("case 'useSelfFarmPlacementItem'"));
+    assert.ok(!workerApiSrc.includes("case 'cleanOwnFarmPlacementItems'"));
+});
+
+test('data-provider 调用的命令在 worker-api 中均有分发', () => {
+    const cases = new Set([...workerApiSrc.matchAll(/case '([^']+)'/g)].map(m => m[1]));
+    cases.add('applyRuntimeConfigSnapshot');
+    const calls = [...dpSrc.matchAll(/callWorkerApi\([^,]+,\s*'([^']+)'/g)].map(m => m[1]);
+    const missing = [...new Set(calls.filter(name => !cases.has(name)))];
+    assert.ok(calls.length > 130, `预期 130 个以上 provider 命令调用，实际 ${calls.length}`);
+    assert.deepEqual(missing, []);
+});
+
+test('控制器对 provider 的方法调用全部已实现', () => {
+    const methods = new Set([...dpSrc.matchAll(/^\s{8}(\w+):\s*(?:\(|async)/gm)].map(m => m[1]));
+    const missing = [];
+    function walk(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const p = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(p);
+            else if (p.endsWith('.ts')) {
+                const txt = fs.readFileSync(p, 'utf8');
+                for (const m of txt.matchAll(/ctx\.provider\.(\w+)/g)) {
+                    if (!methods.has(m[1])) missing.push(`${path.relative(ROOT, p)}:${m[1]}`);
+                }
+            }
+        }
+    }
+    walk(path.join(SRC, 'controllers/admin'));
+    assert.ok(methods.size > 150, `预期 150 个以上 provider 方法，实际 ${methods.size}`);
+    assert.deepEqual(missing, []);
+});

@@ -41,6 +41,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getCurrentCharityRedFlowerActivity',
     'getCurrentWeatherActivity',
     'getCurrentQingMeiActivity',
+    'getQingMeiMallOffers',
     'getCurrentYishuHuanfuActivity',
     'getWinterWishActivity',
     'getPetDiary',
@@ -184,12 +185,6 @@ export class WorkerApiDispatcher {
                     break;
                 case 'useSelfInteractionItemBatch':
                     result = await require('../services/friend-interaction-items').useSelfInteractionItemBatch(args[0], args[1], args[2] === true);
-                    break;
-                case 'useSelfFarmPlacementItem':
-                    result = await require('../services/friend-interaction-items').useSelfFarmPlacementItem(args[0], args[1] === true, args[2] || {});
-                    break;
-                case 'cleanOwnFarmPlacementItems':
-                    result = await require('../services/friend-interaction-items').cleanOwnFarmPlacementItems(args[0]);
                     break;
                 case 'getCloseFriendOverview':
                     result = await require('../services/close-friend').getCloseFriendOverview({ force: args[0] === true });
@@ -412,6 +407,9 @@ export class WorkerApiDispatcher {
                 case 'getCurrentQingMeiActivity':
                     result = await require('../services/activity-center').getCurrentQingMeiActivity();
                     break;
+                case 'getQingMeiMallOffers':
+                    result = await require('../services/activity-center').getQingMeiMallOffers();
+                    break;
                 case 'claimQingMeiDailySeed':
                     result = await require('../services/activity-center').claimQingMeiDailySeed();
                     break;
@@ -624,6 +622,9 @@ export class WorkerApiDispatcher {
                     break;
                 case 'forgetYishuHuanfuShareKey':
                     result = await require('../services/activity-center').forgetYishuHuanfuShareKey(args[0]);
+                    break;
+                case 'probeYishuHuanfuShop':
+                    result = await require('../services/activity-center').probeYishuHuanfuShop(args[0]);
                     break;
                 case 'getPropsShop':
                     result = await require('../services/commerce').getPropsShop();

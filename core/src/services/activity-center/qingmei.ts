@@ -547,6 +547,7 @@ function createQingMeiActivityService(deps: any) {
 
     return {
         getCurrentQingMeiActivity,
+        getQingMeiMallOffers,
         claimQingMeiDailySeed,
         purchaseQingMeiMallOffer,
         startQingMeiBrew,

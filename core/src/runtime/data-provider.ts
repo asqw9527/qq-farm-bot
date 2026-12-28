@@ -220,6 +220,9 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         lightConstellation: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'lightConstellation'),
         claimSolarTerm: (accountRef: string, termId: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimSolarTerm', termId),
+        answerSolarTerm: (accountRef: string, termId: unknown, optionIndex: unknown, expectedQuestion: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'answerSolarTerm', termId, optionIndex, expectedQuestion)
+        ),
         getCurrentQingMeiActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCurrentQingMeiActivity'),
         getQingMeiMallOffers: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getQingMeiMallOffers'),
         getWinterWishActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getWinterWishActivity'),
@@ -349,6 +352,19 @@ function createDataProvider(options: DataProviderOptions) {
         getMysteryShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getMysteryShop'),
         purchaseMysteryOffer: (accountRef: string, npcId: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseMysteryOffer', npcId)
+        ),
+        getDecorState: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getDecorState'),
+        equipSkin: (accountRef: string, skinId: unknown, slotType: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'equipSkin', skinId, slotType)
+        ),
+        getPetDecor: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getPetDecor'),
+        buyShopGoods: (accountRef: string, shopId: unknown, goodsId: unknown, expectedPrice: unknown, count: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'buyShopGoods', shopId, goodsId, expectedPrice, count)
+        ),
+        getRareShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRareShop'),
+        refreshRareShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'refreshRareShop'),
+        purchaseRareShop: (accountRef: string, index: unknown, count: unknown, expected: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'purchaseRareShop', index, count, expected)
         ),
         getSeeds: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getSeeds', true),
         purchaseSeed: (accountRef: string, goodsId: unknown, count: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'purchaseSeed', goodsId, count),

@@ -5,17 +5,32 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getResourcePath, getDataFile } = require('../config/runtime-paths');
 const config = (name: string) => JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'collections', `${name}.json`), 'utf8'));
-const seriesConfig = config('CollectionSeries');
-const itemConfig = config('CollectionItem');
-const starConfig = config('CollectionStarLevelNeed');
-const scoreConfig = config('CollectionScore');
-const rewardConfig = config('CollectionScoreReward');
-const conditionConfig = config('CollectionCondition');
-const pedestalConfig = config('CollectionPedestal');
-const groupConfig = config('CollectionGroup');
-const buffs = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'BuffCfg.json'), 'utf8'));
-const mutants = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'MutantEffect.json'), 'utf8'));
-const probabilities = config('MutantPublicity');
+let seriesConfig = config('CollectionSeries');
+let itemConfig = config('CollectionItem');
+let starConfig = config('CollectionStarLevelNeed');
+let scoreConfig = config('CollectionScore');
+let rewardConfig = config('CollectionScoreReward');
+let conditionConfig = config('CollectionCondition');
+let pedestalConfig = config('CollectionPedestal');
+let groupConfig = config('CollectionGroup');
+let buffs = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'BuffCfg.json'), 'utf8'));
+let mutants = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'MutantEffect.json'), 'utf8'));
+let probabilities = config('MutantPublicity');
+
+/** 重新读取藏品相关配置表（热同步写完覆盖层后调用）。 */
+function reloadCollectionsConfigs(): void {
+    seriesConfig = config('CollectionSeries');
+    itemConfig = config('CollectionItem');
+    starConfig = config('CollectionStarLevelNeed');
+    scoreConfig = config('CollectionScore');
+    rewardConfig = config('CollectionScoreReward');
+    conditionConfig = config('CollectionCondition');
+    pedestalConfig = config('CollectionPedestal');
+    groupConfig = config('CollectionGroup');
+    buffs = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'BuffCfg.json'), 'utf8'));
+    mutants = JSON.parse(fs.readFileSync(getResourcePath('gameConfig', 'MutantEffect.json'), 'utf8'));
+    probabilities = config('MutantPublicity');
+}
 
 const CATEGORY = 1;
 const DISPLAY_SLOT = 1;
@@ -390,4 +405,4 @@ function getMutationCatalog(): any {
     };
 }
 
-module.exports = { getCollectionsSnapshot, normalizeCollections, getActivationCandidates, getScoreRewardCandidates, getMutationCatalog, prepareCollectionUpgrade, upgradeCollection, claimCollectionRewards, setCollectionDisplay, operateCollections };
+module.exports = { reloadCollectionsConfigs, getCollectionsSnapshot, normalizeCollections, getActivationCandidates, getScoreRewardCandidates, getMutationCatalog, prepareCollectionUpgrade, upgradeCollection, claimCollectionRewards, setCollectionDisplay, operateCollections };

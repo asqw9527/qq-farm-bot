@@ -328,6 +328,7 @@ const {
 
 const {
     getCurrentQingMeiActivity,
+    getQingMeiMallOffers,
     claimQingMeiDailySeed,
     purchaseQingMeiMallOffer,
     startQingMeiBrew,
@@ -630,6 +631,7 @@ module.exports = {
     answerSolarTerm,
     claimClaimableSolarTerms,
     getCurrentQingMeiActivity,
+    getQingMeiMallOffers,
     claimQingMeiDailySeed,
     purchaseQingMeiMallOffer,
     startQingMeiBrew,
@@ -657,6 +659,7 @@ module.exports = {
     shareYishuHuanfuShop: yishuHuanfuService.shareYishuHuanfuShop,
     importYishuHuanfuShareKey: yishuHuanfuService.importYishuHuanfuShareKey,
     forgetYishuHuanfuShareKey: yishuHuanfuService.forgetYishuHuanfuShareKey,
+    probeYishuHuanfuShop: yishuHuanfuService.probeYishuHuanfuShop,
     // 川蜀纪行 · 宠物旅行
     getTravelActivity: travelService.getTravelActivity,
     getTravelTrip: travelService.getTravelTrip,
