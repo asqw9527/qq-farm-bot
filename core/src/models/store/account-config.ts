@@ -469,6 +469,14 @@ function getPlantOrderRandom(accountId?: unknown): boolean {
     return !!getAccountConfigSnapshot(accountId).plantOrderRandom;
 }
 
+function getPrioritize2x2Crops(accountId?: unknown): boolean {
+    return !!getAccountConfigSnapshot(accountId).prioritize2x2Crops;
+}
+
+function getPrioritizeGrowthTasks(accountId?: unknown): boolean {
+    return !!getAccountConfigSnapshot(accountId).prioritizeGrowthTasks;
+}
+
 function getPlantDelaySeconds(accountId?: unknown): number {
     return Math.max(0, Math.min(60, Number(getAccountConfigSnapshot(accountId).plantDelaySeconds) || 0));
 }
@@ -564,6 +572,8 @@ module.exports = {
     setStealBlacklist,
     getStealMatureDelayMinutes,
     getPlantOrderRandom,
+    getPrioritize2x2Crops,
+    getPrioritizeGrowthTasks,
     getPlantDelaySeconds,
     getFertilizerBuyOrganicCount,
     getFertilizerBuyOrganicThresholdHours,

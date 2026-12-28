@@ -35,6 +35,8 @@ module.exports = {
     getStealBlacklist: accountConfig.getStealBlacklist,
     setStealBlacklist: accountConfig.setStealBlacklist,
     getStealMatureDelayMinutes: accountConfig.getStealMatureDelayMinutes,
+    getPrioritize2x2Crops: accountConfig.getPrioritize2x2Crops,
+    getPrioritizeGrowthTasks: accountConfig.getPrioritizeGrowthTasks,
     getPlantOrderRandom: accountConfig.getPlantOrderRandom,
     getPlantDelaySeconds: accountConfig.getPlantDelaySeconds,
     getFertilizerBuyOrganicCount: accountConfig.getFertilizerBuyOrganicCount,

@@ -11,8 +11,12 @@ test('store exports steal blacklist and mature delay accessors used by friend mo
     assert.equal(typeof store.getStealBlacklist, 'function');
     assert.equal(typeof store.setStealBlacklist, 'function');
     assert.equal(typeof store.getStealMatureDelayMinutes, 'function');
+    assert.equal(typeof store.getPrioritize2x2Crops, 'function');
+    assert.equal(typeof store.getPrioritizeGrowthTasks, 'function');
     assert.ok(Array.isArray(store.getStealBlacklist('')));
     assert.equal(typeof store.getStealMatureDelayMinutes(''), 'number');
+    assert.equal(typeof store.getPrioritize2x2Crops(''), 'boolean');
+    assert.equal(typeof store.getPrioritizeGrowthTasks(''), 'boolean');
 });
 
 test('pet-sync calls APIs exported by current visit-strategy', () => {
