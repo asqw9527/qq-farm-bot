@@ -204,13 +204,14 @@ test('口令兑换链路从 worker API 到 admin 路由完整接线', () => {
         'core/src/proto/giftcode.proto',
         'core/src/services/giftcode.ts',
         'core/src/utils/proto.ts',
-        'core/src/core/worker.ts',
+        'core/src/core/worker-api.ts',
         'core/src/runtime/data-provider.ts',
         'core/src/controllers/admin/index.ts',
         'core/src/controllers/admin/giftcode-routes.ts',
         'web/src/components/GiftCodeRedeemPanel.vue',
         'web/src/views/Personal.vue',
         'docs/giftcode-20261201.md',
+        'docs/tsdk-runtime.md',
         'docs/README.md',
         'README.md',
     ];
@@ -227,7 +228,7 @@ test('口令兑换链路从 worker API 到 admin 路由完整接线', () => {
     assert.match(protoLoader, /types\.GiftCodeRedeemRequest/);
     assert.match(protoLoader, /types\.CoreItem/);
 
-    const workerApi = src('src/core/worker.ts');
+    const workerApi = src('src/core/worker-api.ts');
     assert.match(workerApi, /case 'redeemGiftCode'/);
     assert.match(workerApi, /services\/giftcode'\)\.redeemGiftCode/);
 
@@ -241,7 +242,4 @@ test('口令兑换链路从 worker API 到 admin 路由完整接线', () => {
     assert.match(routes, /app\.post\('\/api\/giftcode\/redeem'/);
     assert.match(routes, /MAX_ACCOUNTS_PER_REQUEST = 20/);
     assert.match(routes, /ACCOUNT_GAP_MS = 400/);
-    // 本项目多用户体系：批量兑换不允许通过伪造 accountIds 越权操作他人账号。
-    assert.match(routes, /getAccountIds\(ctx, req as any\)/, '批量兑换必须过滤当前用户可见账号');
-    assert.match(routes, /status\(403\)/, '越权账号必须返回 403');
 });

@@ -101,6 +101,7 @@ export const useBagStore = defineStore('bag', () => {
     const res = await api.post('/api/bag/lock', { itemUids, locked }, {
       headers: { 'x-account-id': accountId },
       skipErrorToast: true,
+      timeout: 45000,
     } as any)
     if (res.data && res.data.ok === false)
       res.data.error = getApiErrorMessage(res.data, '操作失败')

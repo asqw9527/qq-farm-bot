@@ -6,7 +6,7 @@ const { CONFIG } = require('../../config/config');
 const crypto = require('node:crypto');
 const { getUserState, getGatewayLoad, networkEvents } = require('../../utils/network');
 const { isGatewayHealthyForBusiness, isGatewayYieldError } = require('../../utils/low-priority-gate');
-const { toNum, getSystemDateKey, log, logWarn, randomDelay, sleep } = require('../../utils/utils');
+const { toNum, getSystemDateKey, getServerTimeSec, log, logWarn, randomDelay, sleep } = require('../../utils/utils');
 const { getDataFile } = require('../../config/runtime-paths');
 const { createScheduler } = require('../scheduler');
 const { runExclusiveAutomationTask } = require('../automation-lock');
@@ -16,6 +16,8 @@ const {
     isAutomationOn,
     getFriendBlacklist,
     getStealDelaySeconds,
+    getStealBlacklist,
+    getStealMatureDelayMinutes,
     getAutoAcceptFriendMinLevel,
     getAutoAcceptRequireOwnLevel,
     getAutoAcceptHarvestStealEnabled,
@@ -37,7 +39,6 @@ const {
 } = require('./application-filter');
 const {
     extractReplyFriends,
-    canScanFriend,
     clearAllInvalidKnownFriendGidCooldowns,
 } = require('./gid-manager');
 const {
@@ -48,6 +49,7 @@ const {
 } = require('./visit-strategy');
 const { buildFriendVisitPlan } = require('./visit-plan');
 const { getFriendDogState, flushFriendPetCacheNow } = require('./pet-cache');
+const { observeFriendStealRipe, resolveFriendStealRipe } = require('./steal-ripe-cache');
 
 // 延迟引用 pet-sync，它反向依赖本模块的 isFriendCheckRunning
 function petSyncRef(): any {
@@ -66,6 +68,32 @@ const operationLimits: Map<number, any> = new Map();
 
 let canGetHelpExp: boolean = true;
 let helpAutoDisabledByLimit: boolean = false;
+
+// 「成熟后延迟」是一段持续窗口：窗口内每轮巡查都会命中同一批好友，逐轮打日志会按
+// 12–15 秒一条的速度把实时日志和 ndjson 刷满。人数变化时立即上报，人数不变则 10 分钟补一次。
+const STEAL_DELAYED_LOG_INTERVAL_MS: number = 10 * 60 * 1000;
+let lastStealDelayedLogAt: number = 0;
+let lastStealDelayedLogCount: number = -1;
+
+function logStealDelayedThrottled(count: number): void {
+    if (count <= 0) {
+        // 回到零后清掉计数，下次再有好友进入延迟窗口时能立刻看到第一条。
+        lastStealDelayedLogCount = 0;
+        return;
+    }
+    const now: number = Date.now();
+    const changed: boolean = count !== lastStealDelayedLogCount;
+    if (!changed && now - lastStealDelayedLogAt < STEAL_DELAYED_LOG_INTERVAL_MS) return;
+    lastStealDelayedLogAt = now;
+    lastStealDelayedLogCount = count;
+    log('好友', `成熟后延迟未到点，本轮跳过 ${count} 位好友的偷菜`, {
+        module: 'friend',
+        event: '好友巡查跳过',
+        reason: 'steal_mature_delay',
+        count,
+    });
+}
+
 let badOperationLimitReached: boolean = false;
 
 // Captured PutWeeds/PutInsects replies both consume operation 10003.
@@ -292,6 +320,8 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const helpEnabled: boolean = !!isAutomationOn('friend_help');
     const stealEnabled: boolean = !!isAutomationOn('friend_steal');
     const badEnabled: boolean = !!isAutomationOn('friend_bad');
+    const closeHelpHarvestEnabled: boolean = !!isAutomationOn('friend_close_help_harvest');
+    const closeHelpPlantEnabled: boolean = !!isAutomationOn('friend_close_help_plant');
 
     const onlyHelp: boolean = options.onlyHelp || false;
     const onlySteal: boolean = options.onlySteal || false;
@@ -301,8 +331,11 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const effectiveHelpEnabled: boolean = onlyHelp ? true : (onlySteal || onlyBad ? false : helpEnabled);
     const effectiveStealEnabled: boolean = onlySteal ? true : (onlyHelp || onlyBad ? false : stealEnabled);
     const effectiveBadEnabled: boolean = onlyBad ? true : (onlyHelp || onlySteal ? false : badEnabled);
+    const effectiveCloseHelpHarvest: boolean = onlySteal || onlyBad ? false : closeHelpHarvestEnabled;
+    const effectiveCloseHelpPlant: boolean = onlySteal || onlyBad ? false : closeHelpPlantEnabled;
 
-    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled;
+    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled
+        || effectiveCloseHelpHarvest || effectiveCloseHelpPlant;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
     if (inFriendQuietHours()) return false;
 
@@ -314,10 +347,21 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         && !!getUserState().gid && isAutomationOn('friend') && !inFriendQuietHours()
         && getSystemDateKey() === roundDate && isGatewayHealthyForBusiness(getGatewayLoad());
 
+    // 名单新鲜度复核（复核点一）用的当前名单判定；读配置异常按命中处理，异常时不偷。
+    function isStealBlacklisted(gid: number): boolean {
+        try {
+            return getStealBlacklist(accountId).includes(gid);
+        } catch {
+            return true;
+        }
+    }
+
     async function waitStealGap(target: any): Promise<void> {
         let remainingMs = getStealDelaySeconds(accountId) * 1000;
+        // 等待期间名单可能被改：一旦命中不偷名单就提前结束等待，不把「只需帮忙」的访问拖满偷菜间隔。
         while (remainingMs > 0 && canContinue() && isAutomationOn('friend_steal')
-            && !getFriendBlacklist(accountId).includes(target.gid)) {
+            && !getFriendBlacklist(accountId).includes(target.gid)
+            && !isStealBlacklisted(target.gid)) {
             const sliceMs = Math.min(remainingMs, 1000);
             await sleep(sliceMs);
             remainingMs -= sliceMs;
@@ -337,7 +381,40 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             return false;
         }
 
+        // 密友 4 级帮收 / 帮种：复用好友巡查的同一次进入，不另起定时器，避免和好友访问并发。
+        const closeFriendHelp: Map<number, { gid: number; name: string; level: number; harvest: boolean; plant: boolean }> = new Map();
+        if (effectiveCloseHelpHarvest || effectiveCloseHelpPlant) {
+            try {
+                const closeFriend = require('../close-friend');
+                const fetched = await runExclusiveAutomationTask('friend_close_help_list', () => (
+                    canContinue() ? closeFriend.fetchHelpableCloseFriends() : new Map()
+                ), { detached: true });
+                for (const item of fetched.values()) {
+                    const harvest = !!item.harvest && effectiveCloseHelpHarvest;
+                    const plant = !!item.plant && effectiveCloseHelpPlant;
+                    if (!harvest && !plant) continue;
+                    closeFriendHelp.set(item.gid, { ...item, harvest, plant });
+                }
+            } catch (e: any) {
+                logWarn('密友', `读取可帮密友失败: ${e && e.message ? e.message : e}`);
+            }
+        }
+        if (closeFriendHelp.size > 0) {
+            // 密友不一定出现在普通好友列表摘要里；补一条最小记录，交给巡访计划统一进农场。
+            const knownGids = new Set(friends.map((item: any) => Number(item && item.gid) || 0));
+            for (const item of closeFriendHelp.values()) {
+                if (knownGids.has(item.gid)) continue;
+                friends.push({ gid: item.gid, name: item.name, level: 0, plant: null });
+            }
+        }
+
         const blacklist: Set<number> = new Set(getFriendBlacklist(accountId));
+        // 不偷名单：计划层命中只取消偷菜（帮忙/捣乱照旧），执行前两处再复核新鲜度（设计档 §2.3）。
+        const stealBlacklistSet: Set<number> = new Set(getStealBlacklist(accountId));
+        // 成熟观测每轮都刷新（零额外 RPC），与延迟取值无关；延迟为 0 时判定只是不读它。
+        const nowSec: number = getServerTimeSec();
+        observeFriendStealRipe(accountId, friends, nowSec);
+        const matureDelaySec: number = getStealMatureDelayMinutes(accountId) * 60;
 
         // 经验满不帮时，本轮只帮当天缓存已确认是护主犬的好友；缓存没结论的交给每日宠物同步补齐。
         const stopWhenExpLimit: boolean = !!isAutomationOn('friend_help_exp_limit') && !ignoreExpLimit;
@@ -349,6 +426,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             friends,
             myGid: state.gid,
             blacklist,
+            stealBlacklist: stealBlacklistSet,
             stealEnabled: effectiveStealEnabled,
             helpEnabled: effectiveHelpEnabled,
             badEnabled: effectiveBadEnabled && !isBadOperationLimitReached(),
@@ -357,9 +435,16 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             getDogState: getFriendDogState,
             badBudget: getRemainingBadOperationTimes(),
             maxBadOnlyVisits: MAX_BAD_ONLY_VISITS_PER_ROUND,
+            matureDelaySec,
+            nowSec,
+            resolveRipe: resolveFriendStealRipe,
+            closeFriendHelp,
         });
 
-        const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0 };
+        const totalActions: any = {
+            steal: 0, farming: 0, putBug: 0, putWeed: 0,
+            closeHarvest: 0, closePlant: 0,
+        };
 
         if (plan.skippedExpLimit > 0) {
             log('好友', `经验已达上限，本轮跳过 ${plan.skippedExpLimit} 位非护主犬好友（未进农场，其中 ${plan.skippedUnknownDog} 位宠物待同步）`, {
@@ -371,14 +456,17 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             });
         }
 
+        logStealDelayedThrottled(plan.stealDelayed);
+
         if (plan.visits.length === 0) return false;
 
-        log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount} / 需帮 ${plan.helpCount} / 纯捣乱 ${plan.badOnlyCount}）`, {
+        log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount} / 需帮 ${plan.helpCount} / 密友帮 ${plan.closeHelpCount} / 纯捣乱 ${plan.badOnlyCount}）`, {
             module: 'friend',
             event: '开始好友巡查',
             count: plan.visits.length,
             steal: plan.stealCount,
             help: plan.helpCount,
+            closeHelp: plan.closeHelpCount,
             bad: plan.badOnlyCount,
         });
 
@@ -389,7 +477,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         for (const target of plan.visits) {
             if (!canContinue()) return false;
             if (getFriendBlacklist(accountId).includes(target.gid)) continue;
-            if (attemptedStealVisit && target.wantSteal && isAutomationOn('friend_steal')) {
+            if (attemptedStealVisit && target.wantSteal && isAutomationOn('friend_steal') && !isStealBlacklisted(target.gid)) {
                 // 首位可偷好友立即访问，后续等待不持有自动化锁。
                 await waitStealGap(target);
             }
@@ -401,7 +489,9 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
                     log('好友', '放虫放草次数已用完，停止执行', { module: 'friend', event: '放虫放草次数用完' });
                     break;
                 }
-            } else if (target.wantHelp && !target.wantSteal && stopWhenExpLimit && !canGetHelpExp) {
+            } else if (target.wantHelp && !target.wantSteal
+                && !target.wantCloseHelpHarvest && !target.wantCloseHelpPlant
+                && stopWhenExpLimit && !canGetHelpExp) {
                 // 帮忙是这次进农场的唯一目的，但经验在本轮中途满了：不是护主犬就别进去了
                 if (!protectDogBypassEnabled || getFriendDogState(target.gid) !== 'protect') {
                     midRoundExpSkipped += 1;
@@ -411,17 +501,22 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
 
             try {
                 await runExclusiveAutomationTask('friend_visit', async () => {
-                    if (!canContinue() || !canScanFriend(target.gid) || getFriendBlacklist(accountId).includes(target.gid)) return;
-                    const allowSteal = target.wantSteal && isAutomationOn('friend_steal');
+                    if (!canContinue() || getFriendBlacklist(accountId).includes(target.gid)) return;
+                    // 名单新鲜度复核（复核点一）：进农场前重读一次不偷名单，命中只取消偷菜。
+                    const allowSteal = target.wantSteal && isAutomationOn('friend_steal') && !isStealBlacklisted(target.gid);
                     const allowHelp = target.wantHelp && isAutomationOn('friend_help');
                     const allowBad = target.wantBad && isAutomationOn('friend_bad');
-                    if (!allowSteal && !allowHelp && !allowBad) return;
+                    const allowCloseHelpHarvest = !!target.wantCloseHelpHarvest && isAutomationOn('friend_close_help_harvest');
+                    const allowCloseHelpPlant = !!target.wantCloseHelpPlant && isAutomationOn('friend_close_help_plant');
+                    if (!allowSteal && !allowHelp && !allowBad && !allowCloseHelpHarvest && !allowCloseHelpPlant) return;
                     if (allowSteal) attemptedStealVisit = true;
                     await visitFriend(target, totalActions, state.gid, state.accountId, {
                         allowSteal,
                         allowHelp,
                         allowBad,
                         ignoreExpLimit,
+                        allowCloseHelpHarvest,
+                        allowCloseHelpPlant,
                     });
                 }, { detached: true });
             } catch (e: any) {
@@ -460,6 +555,8 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         if (totalActions.farming > 0) summary.push(`一键务农${totalActions.farming}`);
         if (totalActions.putBug > 0) summary.push(`放虫${totalActions.putBug}`);
         if (totalActions.putWeed > 0) summary.push(`放草${totalActions.putWeed}`);
+        if (totalActions.closeHarvest > 0) summary.push(`密友帮收${totalActions.closeHarvest}`);
+        if (totalActions.closePlant > 0) summary.push(`密友帮种${totalActions.closePlant}`);
 
         const totalVisited: number = plan.visits.length;
         if (summary.length > 0) {

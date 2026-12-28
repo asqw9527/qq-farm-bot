@@ -1,7 +1,7 @@
 import type { OfflineReminder, OfflineReminderChannel } from '../types/config';
 
 export const PUSHOO_CHANNELS = new Set([
-    'webhook', 'qmsg', 'serverchan', 'pushplus', 'pushplushxtrip',
+    'smtp', 'webhook', 'qmsg', 'serverchan', 'pushplus', 'pushplushxtrip',
     'dingtalk', 'wecom', 'bark', 'gocqhttp', 'onebot', 'atri',
     'pushdeer', 'igot', 'telegram', 'feishu', 'ifttt', 'wecombot',
     'discord', 'wxpusher', 'meow',
@@ -16,10 +16,22 @@ export function normalizePushChannel(input: Partial<OfflineReminderChannel>): Of
         endpoint ||= /^https?:\/\//i.test(token) ? token : `https://oapi.dingtalk.com/robot/send?access_token=${encodeURIComponent(token)}`;
         token = '';
     }
-    return { channel, endpoint, token, secret, enabled: input.enabled === true };
+    return {
+        channel, endpoint, token, secret, enabled: input.enabled === true,
+        smtpHost: String(input.smtpHost ?? '').trim(),
+        smtpPort: Number(input.smtpPort) || 465,
+        smtpUser: String(input.smtpUser ?? '').trim(),
+        smtpPass: String(input.smtpPass ?? '').trim(),
+        senderName: String(input.senderName ?? '').trim(),
+        recipientEmail: String(input.recipientEmail ?? '').trim(),
+        emailContent: String(input.emailContent ?? '').trim(),
+    };
 }
 
 export function isPushChannelConfigured(entry: OfflineReminderChannel): boolean {
+    if (entry.channel === 'smtp') {
+        return Boolean(entry.smtpHost && entry.smtpUser && entry.smtpPass && entry.recipientEmail);
+    }
     return Boolean(entry.channel === 'webhook' || entry.channel === 'dingtalk' ? entry.endpoint : entry.token);
 }
 

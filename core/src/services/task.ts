@@ -3,7 +3,8 @@ export {};
  * 任务系统 - 自动领取任务奖励
  */
 
-const { isAutomationOn } = require('../models/store');
+const { isAutomationOn, getAutomation } = require('../models/store');
+const { isRanchActionActive } = require('../config/ranch-automation');
 const { sendMsgAsync, networkEvents } = require('../utils/network');
 const { types } = require('../utils/proto');
 const { toLong, toNum, log, logWarn, sleep, getSystemDateKey } = require('../utils/utils');
@@ -368,7 +369,7 @@ async function doClaim(task: any): Promise<boolean> {
 function onTaskInfoNotify(taskInfo: any, context?: { globalSceneId?: number }): void {
     if (!taskInfo) return;
     if (context?.globalSceneId === 2) {
-        if (isAutomationOn('ranch_task') && require('./ranch/state').taskList({ task_info: taskInfo }).some((task: any) => task.canClaim)) {
+        if (isAutomationOn('ranch_task') && isRanchActionActive(getAutomation(), 'ranch_task') && require('./ranch/state').taskList({ task_info: taskInfo }).some((task: any) => task.canClaim)) {
             require('./ranch/daily').markTasksChanged();
             require('./ranch/automation').resetSchedule();
         }
@@ -425,6 +426,8 @@ module.exports = {
     claimTaskReward,
     doClaim, // 供手动领取使用
     normalizeTaskInfo,
+    getTaskInfo, // 供种植模块读取成长任务进度
+
     getTaskClaimDailyState: () => ({
         key: 'task_claim',
         doneToday: taskClaimDoneDateKey === getSystemDateKey(),

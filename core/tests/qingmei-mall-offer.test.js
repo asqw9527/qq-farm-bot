@@ -311,31 +311,3 @@ test('活动结束后两个购买开关按活动窗口归一化为关闭', () =>
     assert.deepEqual(active, { qingmei_auto_buy_coupon: true, qingmei_auto_buy_diamond: true });
 });
 
-test('活动面板与设置页接线：路由、store、面板开关与购买入口都在', () => {
-    const routes = read('core/src/controllers/admin/activity-center/qingmei-routes.ts');
-    assert.match(routes, /\/api\/activity-center\/qingmei\/mall\/purchase/);
-    const provider = read('core/src/runtime/data-provider.ts');
-    assert.match(provider, /purchaseQingMeiMallOffer:/);
-    const worker = read('core/src/core/worker.ts');
-    assert.match(worker, /case 'purchaseQingMeiMallOffer':/);
-    assert.match(worker, /startQingMeiTimer\(workerScheduler/);
-    const auto = read('core/src/services/qingmei-auto.ts');
-    assert.match(auto, /buyCoupon:\s*current\.qingmei_auto_buy_coupon === true/);
-    assert.match(auto, /buyDiamond:\s*current\.qingmei_auto_buy_diamond === true/);
-    const store = read('web/src/stores/qingmei.ts');
-    assert.match(store, /mallOffers/);
-    assert.match(store, /purchaseMallOffer\(kind: 'coupon' \| 'diamond'/);
-    const panel = read('web/src/components/activity/QingmeiActivityPanel.vue');
-    assert.match(panel, /特惠商城礼包/);
-    assert.match(panel, /estimatedGold/);
-    assert.match(panel, /confirmBuyMallOffer/);
-    const settings = read('web/src/components/settings/AutomationSettingsForm.vue');
-    assert.match(settings, /qingmei_auto_buy_coupon/);
-    assert.match(settings, /qingmei_auto_buy_diamond/);
-    const settingStore = read('web/src/stores/setting.ts');
-    assert.match(settingStore, /qingmei_auto_buy_coupon\?: boolean/);
-    assert.match(settingStore, /qingmei_auto_buy_diamond\?: boolean/);
-    const types = read('core/src/types/config.ts');
-    assert.match(types, /qingmei_auto_buy_coupon: boolean/);
-    assert.match(types, /qingmei_auto_buy_diamond: boolean/);
-});

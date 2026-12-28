@@ -36,12 +36,10 @@ export function mountTravelActivityRoutes({ app, ctx, withAccount, mountGet }: A
     app.post('/api/activity-center/travel/invite/send', withAccount((accountId: string, req: Request) => (
         ctx.provider.sendTravelInvite(accountId, req.body?.uid)
     )));
-    // 接受 / 拒绝同游邀请：方法名尚未经抓包证实，失败时错误信息会带服务端原文。
+    // 接受同游邀请：方法名尚未经抓包证实，失败时错误信息会带服务端原文。
+    // 游戏侧没有「拒绝」动作，收到邀请要么不点、要么接受，因此不提供 refuse 接口。
     app.post('/api/activity-center/travel/invite/accept', withAccount((accountId: string, req: Request) => (
         ctx.provider.acceptTravelInvite(accountId, req.body?.uid)
-    )));
-    app.post('/api/activity-center/travel/invite/refuse', withAccount((accountId: string, req: Request) => (
-        ctx.provider.refuseTravelInvite(accountId, req.body?.uid)
     )));
     app.post('/api/activity-center/travel/initial/claim', withAccount((accountId: string) => (
         ctx.provider.claimTravelInitialItem(accountId)

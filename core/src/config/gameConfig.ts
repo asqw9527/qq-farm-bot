@@ -12,6 +12,24 @@ const path = require('node:path');
 const { getResourcePath, getGameConfigOverlayDir, resolveGameConfigFile } = require('./runtime-paths');
 const { isSellConditionSatisfied } = require('./sell-conditions');
 
+// 无效植物维护入口（InvalidPlants.json）。TS 重构曾丢失这段过滤，
+// 导致白萝卜种子 29999 又进入候选池、图鉴与收益排行。
+let invalidPlantIds = new Set<number>();
+let invalidSeedIds = new Set<number>();
+
+function isInvalidPlant(plant: any): boolean {
+    return invalidPlantIds.has(Number(plant && plant.id))
+        || invalidSeedIds.has(Number(plant && plant.seed_id));
+}
+
+function isInvalidSeedId(seedId: number): boolean {
+    return invalidSeedIds.has(Number(seedId));
+}
+
+function filterInvalidPlants(plants: any[]): any[] {
+    return (Array.isArray(plants) ? plants : []).filter(plant => !isInvalidPlant(plant));
+}
+
 interface RoleLevelItem {
     level: number;
     exp: number;
@@ -25,6 +43,8 @@ interface PlantFruit {
 interface PlantItem {
     id: number;
     name: string;
+    asset_name?: string;
+    planting_priority?: number;
     mutant_effect_plant: string | null;
     fruit: PlantFruit;
     seed_id: number | null;
@@ -90,6 +110,7 @@ interface SeedInfo {
     growTime: number;
     size: number;
     harvestCount: number;
+    rarity: number;
 }
 
 interface LandConfigItem {
@@ -159,11 +180,12 @@ let mutantEffectConfig: MutantEffectItem[] | null = null;
 const mutantEffectMap = new Map<number, MutantEffectItem>();
 let illustratedConfig: IllustratedConfigItem[] | null = null;
 const illustratedItemMap = new Map<number, IllustratedConfigItem>();
+let mutantIllustratedFruitIdsBySeed: Map<number, number[]> | null = null;
 let buffConfig: BuffConfigItem[] | null = null;
 const buffConfigMap = new Map<number, BuffConfigItem>();
-// 作物生长阶段贴图：plant_images/manifest.json，键 Crop_<资源编号> → 阶段 1-6 贴图 URL。
+// 作物生长阶段贴图：plant_images/manifest.json，键 Crop_<作物ID> → 阶段 1-6 贴图 URL。
 const plantPhaseImageMap = new Map<number, Map<number, string>>();
-// 黄金变种贴图独立存放于 plant_images/gold/Crop_<资源编号>，不能与普通作物共用同一张表。
+// 黄金变种贴图单独存在 plant_images/gold/Crop_<基础编号>，不能与普通作物共用一张表。
 const goldPlantPhaseImageMap = new Map<number, Map<number, string>>();
 
 // 官方活动说明确认：变异 13 为鹊羽活动效果，收获时会额外获得鹊羽。
@@ -176,20 +198,12 @@ function getLandCoordinateKey(gridX: number, gridY: number): string {
     return `${gridX},${gridY}`;
 }
 
-/** 扫描目录里的 <数字>.png，收集图片 id；覆盖层常常是空的，不存在就跳过。 */
-function scanPngIds(dir: string, target: Set<number>): void {
-    if (!dir || !fs.existsSync(dir)) return;
-    for (const filename of fs.readdirSync(dir)) {
-        if (/^[1-9]\d*\.png$/i.test(filename)) target.add(Number(filename.slice(0, -4)));
-    }
-}
-
 /**
  * 加载配置文件
  */
 function loadConfigs(): void {
+    mutantIllustratedFruitIdsBySeed = null;
     const configDir = getResourcePath('gameConfig');
-    const overlayDir = getGameConfigOverlayDir();
 
     // 加载等级经验配置
     try {
@@ -206,11 +220,30 @@ function loadConfigs(): void {
         console.warn('[配置] 加载 RoleLevel.json 失败:', e.message);
     }
 
+    // 加载无效植物清单（白萝卜 29999 等），在植物/物品/背包三处统一过滤
+    try {
+        const invalidPath = resolveGameConfigFile('InvalidPlants.json');
+        if (fs.existsSync(invalidPath)) {
+            const invalid = JSON.parse(fs.readFileSync(invalidPath, 'utf8'));
+            invalidPlantIds = new Set((invalid.plant_ids || []).map(Number));
+            invalidSeedIds = new Set((invalid.seed_ids || []).map(Number));
+        } else {
+            invalidPlantIds = new Set();
+            invalidSeedIds = new Set();
+        }
+    } catch (e: any) {
+        invalidPlantIds = new Set();
+        invalidSeedIds = new Set();
+        console.warn('[配置] 加载 InvalidPlants.json 失败:', e.message);
+    }
+
     // 加载植物配置
     try {
         const plantPath = resolveGameConfigFile('Plant.json');
         if (fs.existsSync(plantPath)) {
-            plantConfig = JSON.parse(fs.readFileSync(plantPath, 'utf8'));
+            // 注意：plantMap 保留无效植物的完整资料，供地里已种下的作物解析生长阶段/季数，
+            // 否则会被误判为「空地」而铲掉。过滤只发生在候选池与物品/背包入口（见下方各 getter）。
+            plantConfig = JSON.parse(fs.readFileSync(plantPath, 'utf8')) as PlantItem[];
             plantMap.clear();
             seedToPlant.clear();
             fruitToPlant.clear();
@@ -225,8 +258,61 @@ function loadConfigs(): void {
             }
             console.warn(`[配置] 已加载植物配置 (${plantConfig!.length} 种)`);
         }
+
+        // 活动植物通常早于全量静态配置发布，用轻量增量表补齐植物/种子/果实三者关系。
+        // 全量表已存在的 ID 不覆盖（同名不同 ID 时以全量表为准）。
+        const eventPlantPath = resolveGameConfigFile('EventPlants.json');
+        if (fs.existsSync(eventPlantPath)) {
+            const eventPlants = JSON.parse(fs.readFileSync(eventPlantPath, 'utf8'));
+            let merged = 0;
+            for (const entry of eventPlants) {
+                if (isInvalidPlant(entry)) continue;
+                const plantId = Number(entry.id) || 0;
+                const seedId = Number(entry.seed_id) || 0;
+                if (plantMap.has(plantId) || (seedId > 0 && seedToPlant.has(seedId))) continue;
+                const fruitId = Number(entry.fruit_id) || 0;
+                // 活动表条目字段不全，补齐 PlantItem 中必须有默认值的字段，
+                // 避免图鉴/展示层读取 offsetPosition 等深层属性时报错。
+                const plant: PlantItem = {
+                    id: plantId,
+                    name: String(entry.name || `植物${plantId}`),
+                    seed_id: seedId || null,
+                    fruit: { id: fruitId, count: Number(entry.fruit_count) || 0 },
+                    asset_name: String(entry.asset_name || ''),
+                    size: Math.max(1, Number(entry.size) || 1),
+                    seasons: Number(entry.seasons) || 1,
+                    grow_phases: String(entry.grow_phases || ''),
+                    exp: Number(entry.exp) || 0,
+                    mutant_effect_plant: entry.mutant_effect_plant || null,
+                    land_level_need: Number(entry.level) || 1,
+                    planting_priority: Math.max(0, Number(entry.planting_priority) || 0),
+                    special_fruit: null,
+                    offsetPosition: { x: 0, y: 0 },
+                    mutantEffectScale: { x: 1, y: 1 },
+                    harvestOffsetPosition: { x: 0, y: 0 },
+                    harvestRandom: false,
+                    harvestAllSpineRes: null,
+                    harvestAllOffsetPosition: null,
+                    harvestAniName: '',
+                    all_state_spine: entry.all_state_spine || null,
+                    mature_effect: '',
+                    mature_effect_offset: { x: 0, y: 0 },
+                    rare_plant_light_pos: null,
+                    exp_root: 0,
+                    exp_alter: 0,
+                    fruit_root: 0,
+                    fruit_alter: 0,
+                } as PlantItem;
+                plantMap.set(plantId, plant);
+                if (seedId > 0) seedToPlant.set(seedId, plant);
+                if (fruitId > 0) fruitToPlant.set(fruitId, plant);
+                merged += 1;
+            }
+            plantConfig = Array.from(plantMap.values());
+            if (merged > 0) console.warn(`[配置] 已合并活动植物配置 (${merged} 种新增)`);
+        }
     } catch (e: any) {
-        console.warn('[配置] 加载 Plant.json 失败:', e.message);
+        console.warn('[配置] 加载 Plant.json / EventPlants.json 失败:', e.message);
     }
 
     // 加载物品配置（含种子/果实价格）
@@ -244,13 +330,61 @@ function loadConfigs(): void {
                     delete raw['trait_id '];
                 }
                 const id = Number(item && item.id) || 0;
-                if (id <= 0) continue;
+                if (id <= 0 || isInvalidSeedId(id)) continue;
                 itemInfoMap.set(id, item);
                 if (Number(item.type) === 5) {
                     seedItemMap.set(id, item);
                 }
             }
             console.warn(`[配置] 已加载物品配置 (${itemInfoConfig!.length} 项)`);
+        }
+
+        // 活动植物的种子/果实若官方 ItemInfo 尚未下发，按增量表补一份，
+        // 避免背包里认得出作物但认不出物品。已有条目一律不覆盖。
+        const eventPlantPath = resolveGameConfigFile('EventPlants.json');
+        if (fs.existsSync(eventPlantPath)) {
+            const eventPlants = JSON.parse(fs.readFileSync(eventPlantPath, 'utf8'));
+            for (const entry of eventPlants) {
+                if (isInvalidPlant(entry)) continue;
+                const seedId = Number(entry.seed_id) || 0;
+                const plant = seedId > 0 ? seedToPlant.get(seedId) : undefined;
+                const fruitId = Number(plant?.fruit?.id) || Number(entry.fruit_id) || 0;
+                const name = plant?.name || String(entry.name || '');
+                const assetName = plant?.asset_name || String(entry.asset_name || '');
+                if (!name) continue;
+                const baseItem = {
+                    asset_name: assetName,
+                    level: Number(entry.level) || Number(plant?.land_level_need) || 1,
+                    rarity: Math.max(3, Number(entry.rarity) || 0),
+                    rarity_color: entry.rarity_color || 'EEC55A',
+                };
+                if (seedId > 0 && !itemInfoMap.has(seedId)) {
+                    const seedItem: ItemInfo = {
+                        ...baseItem,
+                        id: seedId,
+                        type: 5,
+                        name: `${name}种子`,
+                        interaction_type: 'plant',
+                        max_count: 9999,
+                        max_own: 9999,
+                        desc: `种植后，可以收获一定数量的${name}。`,
+                        effectDesc: name,
+                    } as ItemInfo;
+                    itemInfoMap.set(seedId, seedItem);
+                    seedItemMap.set(seedId, seedItem);
+                }
+                if (fruitId > 0 && !itemInfoMap.has(fruitId)) {
+                    itemInfoMap.set(fruitId, {
+                        ...baseItem,
+                        id: fruitId,
+                        type: 6,
+                        name,
+                        max_count: 99999,
+                        max_own: 999990,
+                    } as ItemInfo);
+                }
+            }
+            itemInfoConfig = Array.from(itemInfoMap.values());
         }
     } catch (e: any) {
         console.warn('[配置] 加载 ItemInfo.json 失败:', e.message);
@@ -308,51 +442,6 @@ function loadConfigs(): void {
         console.warn('[配置] 加载 Illustrated.json 失败:', e.message);
     }
 
-    // 加载作物生长阶段贴图清单；黄金变种使用独立的 gold/Crop_* 键。
-    try {
-        const manifestPath = resolveGameConfigFile('plant_images', 'manifest.json');
-        if (fs.existsSync(manifestPath)) {
-            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-            plantPhaseImageMap.clear();
-            goldPlantPhaseImageMap.clear();
-            for (const [key, phases] of Object.entries(manifest || {})) {
-                const match = /^(gold\/)?Crop_(\d+)$/.exec(key);
-                if (!match || !phases || typeof phases !== 'object' || Array.isArray(phases)) continue;
-                const resourceId = Number(match[2]);
-                if (resourceId <= 0) continue;
-                const phaseMap = new Map<number, string>();
-                for (const [phaseKey, url] of Object.entries(phases as Record<string, string>)) {
-                    const phase = Number(phaseKey);
-                    if (!Number.isInteger(phase) || phase <= 0 || !String(url || '').trim()) continue;
-                    phaseMap.set(phase, String(url).trim());
-                }
-                if (phaseMap.size === 0) continue;
-                const target = match[1] ? goldPlantPhaseImageMap : plantPhaseImageMap;
-                target.set(resourceId, phaseMap);
-            }
-            console.warn(`[配置] 已加载作物阶段贴图 (${plantPhaseImageMap.size} 种，黄金 ${goldPlantPhaseImageMap.size} 种)`);
-        }
-    } catch (e: any) {
-        console.warn('[配置] 加载 plant_images/manifest.json 失败:', e.message);
-    }
-
-    // 加载商品配置（支持运行时覆盖层更新）。内置表是静态 import，覆盖层有新版时以覆盖层为准。
-    try {
-        const goodsPath = resolveGameConfigFile('Goods.json');
-        if (fs.existsSync(goodsPath)) {
-            const goodsList = JSON.parse(fs.readFileSync(goodsPath, 'utf8'));
-            if (Array.isArray(goodsList)) {
-                shopGoodsMap.clear();
-                for (const goods of goodsList) {
-                    const gid = Number(goods && goods.id) || 0;
-                    if (gid > 0) shopGoodsMap.set(gid, goods);
-                }
-            }
-        }
-    } catch (e: any) {
-        console.warn('[配置] 加载 Goods.json 失败:', e.message);
-    }
-
     try {
         const buffPath = resolveGameConfigFile('BuffCfg.json');
         if (fs.existsSync(buffPath)) {
@@ -368,12 +457,43 @@ function loadConfigs(): void {
         console.warn('[配置] 加载 BuffCfg.json 失败:', e.message);
     }
 
+    // 加载作物生长阶段贴图清单（官方客户端 Crop_* 阶段贴图，阶段 1-6）。
+    try {
+        const plantImageManifestPath = resolveGameConfigFile('plant_images', 'manifest.json');
+        if (fs.existsSync(plantImageManifestPath)) {
+            const manifest = JSON.parse(fs.readFileSync(plantImageManifestPath, 'utf8'));
+            plantPhaseImageMap.clear();
+            goldPlantPhaseImageMap.clear();
+            for (const [key, phases] of Object.entries(manifest || {})) {
+                const match = /^(gold\/)?Crop_(\d+)$/.exec(key);
+                // 条目必须是 { 阶段: URL } 对象；数组会被 Object.entries 展开成
+                // phase→phase+1 的裸数字 URL（如 "2"），前端请求 /2 被 SPA
+                // fallback 兜底成 HTML 渲染成破图，因此直接跳过坏条目走占位图。
+                if (!match || !phases || typeof phases !== 'object' || Array.isArray(phases)) continue;
+                const plantId = Number(match[2]);
+                if (plantId <= 0) continue;
+                const phaseMap = new Map<number, string>();
+                for (const [phaseKey, url] of Object.entries(phases as Record<string, string>)) {
+                    const phase = Number(phaseKey);
+                    if (!Number.isInteger(phase) || phase <= 0 || !String(url || '').trim()) continue;
+                    phaseMap.set(phase, String(url).trim());
+                }
+                if (phaseMap.size === 0) continue;
+                const target = match[1] ? goldPlantPhaseImageMap : plantPhaseImageMap;
+                target.set(plantId, phaseMap);
+            }
+            console.warn(`[配置] 已加载作物阶段贴图 (${plantPhaseImageMap.size} 种，黄金 ${goldPlantPhaseImageMap.size} 种)`);
+        }
+    } catch (e: any) {
+        console.warn('[配置] 加载 plant_images/manifest.json 失败:', e.message);
+    }
+
     // 图片目录只在加载配置时扫描，避免列表请求为每个物品反复访问磁盘。
+    const overlayDir = getGameConfigOverlayDir();
     itemImageIds.clear();
     iconImageIds.clear();
     assetImageIds.clear();
     try {
-        // 覆盖层与内置目录都要扫：热同步新版本图标只会写进覆盖层。
         scanPngIds(path.join(configDir, 'seed_images_named', 'seed_images'), itemImageIds);
         scanPngIds(path.join(overlayDir, 'seed_images_named', 'seed_images'), itemImageIds);
         for (const item of itemInfoMap.values()) {
@@ -421,6 +541,8 @@ function getPlantById(plantId: number): PlantItem | undefined {
 }
 
 function getPlantBySeedId(seedId: number): PlantItem | undefined {
+    // 无效种子不能进入背包/种植候选，但 getPlantById 仍保留资料供地里已有作物解析。
+    if (isInvalidSeedId(seedId)) return undefined;
     return seedToPlant.get(seedId);
 }
 
@@ -430,7 +552,7 @@ function getPlantName(plantId: number): string {
 }
 
 function getPlantNameBySeedId(seedId: number): string {
-    const plant = seedToPlant.get(seedId);
+    const plant = getPlantBySeedId(seedId);
     return plant ? plant.name : `种子${seedId}`;
 }
 
@@ -497,19 +619,23 @@ function getPlantByFruitId(fruitId: number): PlantItem | undefined {
 }
 
 function getAllSeeds(): SeedInfo[] {
-    return Array.from(seedToPlant.values()).map(p => ({
-        seedId: p.seed_id!,
-        name: p.name,
-        requiredLevel: (() => { const si = seedItemMap.get(p.seed_id!); return si ? (Number(si.level) || 0) : (Number(p.land_level_need) || 0); })(),
-        price: getSeedPrice(p.seed_id!),
-        image: getSeedImageBySeedId(p.seed_id!),
-        seasons: Number(p.seasons) || 1,
-        exp: Number(p.exp) || 0,
-        growPhases: p.grow_phases || '',
-        growTime: getPlantGrowTime(p.id),
-        size: Number(p.size) || 0,
-        harvestCount: Number(p.fruit.count) || 0,
-    }));
+    return Array.from(seedToPlant.values()).filter(p => !isInvalidPlant(p)).map((p) => {
+        const seedItem = seedItemMap.get(p.seed_id!);
+        return {
+            seedId: p.seed_id!,
+            name: p.name,
+            requiredLevel: seedItem ? (Number(seedItem.level) || 0) : (Number(p.land_level_need) || 0),
+            price: getSeedPrice(p.seed_id!),
+            image: getSeedImageBySeedId(p.seed_id!),
+            seasons: Number(p.seasons) || 1,
+            exp: Number(p.exp) || 0,
+            growPhases: p.grow_phases || '',
+            growTime: getPlantGrowTime(p.id),
+            size: Number(p.size) || 0,
+            harvestCount: Number(p.fruit.count) || 0,
+            rarity: Math.max(0, Number(seedItem?.rarity) || 0),
+        };
+    });
 }
 
 function getMappedSeedImage(targetId: number): string {
@@ -521,17 +647,20 @@ function getSeedImageBySeedId(seedId: number): string {
 }
 
 /**
- * 查询作物在指定生长阶段的官方贴图。
- * manifest 键 Crop_<资源编号>：普通作物编号 = 协议作物ID - 1020000，
- * 黄金变种编号 = 协议作物ID - 1120000，且位于独立 gold/Crop_* 表。
- * 阶段取值 1-6；缺失精确阶段时回退到不大于该阶段的最近贴图。
- * 枯死（7）与未知阶段（0）返回空串，由前端回退占位图。
+ * 查询作物在指定生长阶段的官方贴图（plant_images/Crop_<编号>/<阶段>.png）。
+ * manifest 键 Crop_<编号> 使用官方资源编号，普通作物的编号 = 协议作物ID - 1020000
+ * （如 1020084→Crop_84、1029004→Crop_9004）；同时兼容直接以完整作物ID为键的清单。
+ * 阶段取值 1-6（种子/发芽/小叶/大叶/开花/成熟）；缺失精确阶段时回退到
+ * 不大于该阶段的最近贴图，避免个别作物缺少中间阶段时前端出现空图。
+ * 枯死（7）与未知阶段（0）返回空串，由前端回退占位图标。
  */
 function getPlantPhaseImage(plantId: number, phase: number): string {
     const id = Number(plantId) || 0;
     if (!Number.isSafeInteger(id) || id <= 0) return '';
     const target = Number(phase) || 0;
     if (!Number.isInteger(target) || target <= 0) return '';
+    // 112xxxx 是黄金变种，贴图在 gold/Crop_<基础编号>；102xxxx 是普通作物，
+    // 贴图键只保留后缀编号，因此两类都需要把候选编号降回后缀。
     const candidates = Array.from(new Set([
         id >= 1120000 ? id - 1120000 : 0,
         id >= 1020000 ? id - 1020000 : 0,
@@ -560,6 +689,8 @@ function getPlantPhaseImage(plantId: number, phase: number): string {
                     smallestPhase = candidatePhase;
                 }
             }
+            // 连最低阶段都比目标大（如只提取到阶段 2/3 而目标是种子阶段 1）时，
+            // 回退到最小可用阶段，保证物品仍有官方贴图而非占位图。
             return fallback || smallest;
         }
     }
@@ -577,10 +708,10 @@ function getItemImageById(itemId: number): string {
         imageId = iconImageIds.get(getItemImageKey(item, 'icon_res'))
             || assetImageIds.get(getItemImageKey(item, 'asset_name')) || 0;
         if (!imageId) {
-            // 物品图标缺失时，按 asset_name 的 Crop_<编号> 回退到对应阶段的官方贴图。
-            const cropMatch = /(?:^|\/)Crop_(\d+)$/.exec(
-                getItemImageKey(item, 'asset_name').split(':').pop() || ''
-            );
+            // 物品图标文件缺失时，按 asset_name 的 Crop_<编号> 回退到该作物的官方
+            // 阶段贴图（果实/变异果实用成熟阶段，种子用种子阶段）。编号即
+            // plant_images/manifest.json 的资源键，目录缺失时返回空串走占位图。
+            const cropMatch = /(?:^|\/)Crop_(\d+)$/.exec(getItemImageKey(item, 'asset_name').split(':').pop() || '');
             if (cropMatch) {
                 const phase = Number(item.type) === 5 ? 1 : 6;
                 const phaseImage = getPlantPhaseImage(Number(cropMatch[1]), phase);
@@ -665,7 +796,7 @@ function getFruitPrice(fruitId: number): number {
 }
 
 function getAllPlants(): PlantItem[] {
-    return Array.from(plantMap.values());
+    return Array.from(plantMap.values()).filter(plant => !isInvalidPlant(plant));
 }
 
 function getAllFruits(): ItemInfo[] {
@@ -759,6 +890,12 @@ function getMutantEffectsByIds(ids: Array<number | string> | undefined | null): 
     return result;
 }
 
+/** 返回原始 MutantEffect 配置行（含 actions 等 DTO 未透出的字段），供活动估价等场景使用。 */
+function getMutantEffectRaw(id: number | string): MutantEffectItem | undefined {
+    const numeric = Number(id) || 0;
+    return numeric > 0 ? mutantEffectMap.get(numeric) : undefined;
+}
+
 function getMutantTypeNames(ids: Array<number | string> | undefined | null): string[] {
     return getMutantEffectsByIds(ids).map(effect => effect.name);
 }
@@ -771,6 +908,46 @@ function getIllustratedTypeByParam(param: number | string): string {
 function getIllustratedSortByParam(param: number | string): number {
     const entry = illustratedItemMap.get(Number(param) || 0);
     return Number(entry && entry.sort) || 0;
+}
+
+/**
+ * 从种子出发沿 Plant.mutant_effect_plant 找到所有可到达的超变果实，
+ * 返回这些果实在 Illustrated.json「超变图鉴」中的 param。
+ * 单变异与组合变异（如 5_6、5_11）都沿目标植物链递归收集。
+ */
+function getMutantIllustratedFruitIdsBySeedId(seedId: number | string): number[] {
+    const id = Number(seedId) || 0;
+    if (id <= 0) return [];
+    if (!mutantIllustratedFruitIdsBySeed) {
+        const index = new Map<number, Set<number>>();
+        for (const basePlant of plantMap.values()) {
+            const baseSeedId = Number(basePlant.seed_id) || 0;
+            if (baseSeedId <= 0) continue;
+            const fruitIds = index.get(baseSeedId) || new Set<number>();
+            const visited = new Set<number>();
+            const stack = [basePlant];
+            while (stack.length > 0) {
+                const plant = stack.pop();
+                if (!plant || visited.has(plant.id)) continue;
+                visited.add(plant.id);
+                const fruitId = Number(plant.fruit?.id) || 0;
+                if (fruitId > 0) {
+                    const illustrated = illustratedItemMap.get(fruitId);
+                    if (illustrated?.illustrated_type === '超变图鉴') fruitIds.add(fruitId);
+                }
+                for (const entry of String(plant.mutant_effect_plant || '').split(';')) {
+                    const targetId = Number(entry.split(':')[1]) || 0;
+                    const target = targetId > 0 ? plantMap.get(targetId) : undefined;
+                    if (target) stack.push(target);
+                }
+            }
+            if (fruitIds.size > 0) index.set(baseSeedId, fruitIds);
+        }
+        mutantIllustratedFruitIdsBySeed = new Map(
+            [...index.entries()].map(([seed, ids]) => [seed, [...ids].sort((a, b) => a - b)]),
+        );
+    }
+    return [...(mutantIllustratedFruitIdsBySeed.get(id) || [])];
 }
 
 function illustratedBuffDto(entry: BuffConfigItem): any {
@@ -843,31 +1020,11 @@ function getMutantDisplayPlantId(plantId: number | string, mutantIds: Array<numb
 // 启动时加载配置
 loadConfigs();
 
-/**
- * 当前生效的配置规模，供「官方资源热同步」面板展示同步前后的差异。
- * 口径与 loadConfigs 一致：读的是覆盖层优先后真正进内存的那份。
- */
-function getGameConfigStats() {
-    const mutantImages = new Set<number>();
-    scanPngIds(path.join(getResourcePath('gameConfig'), 'seed_images_named', 'mutant'), mutantImages);
-    scanPngIds(path.join(getGameConfigOverlayDir(), 'seed_images_named', 'mutant'), mutantImages);
-    return {
-        plants: plantMap.size,
-        items: itemInfoMap.size,
-        seeds: seedItemMap.size,
-        fruits: getAllFruits().length,
-        illustrated: illustratedItemMap.size,
-        mutants: mutantEffectMap.size,
-        buffs: buffConfigMap.size,
-        goods: shopGoodsMap.size,
-        images: itemImageIds.size,
-        mutantImages: mutantImages.size,
-    };
-}
-
 module.exports = {
     loadConfigs,
-    getGameConfigStats,
+    isInvalidPlant,
+    isInvalidSeedId,
+    filterInvalidPlants,
     getAllPlants,
     getAllSeeds,
     // 等级经验
@@ -892,8 +1049,8 @@ module.exports = {
     getFruitPrice,
     parseSells,
     getEffectiveSellInfo,
-    getPlantPhaseImage,
     getSeedImageBySeedId,
+    getPlantPhaseImage,
     // 配置管理查询
     getAllFruits,
     getAllItems,
@@ -905,10 +1062,38 @@ module.exports = {
     getAllLandConfigs,
     getMutantEffectById,
     getMutantEffectsByIds,
+    getMutantEffectRaw,
     getMutantTypeNames,
     getIllustratedTypeByParam,
     getIllustratedSortByParam,
+    getMutantIllustratedFruitIdsBySeedId,
     getIllustratedBuffsByLevel,
     getIllustratedBuffs,
     getMutantDisplayPlantId,
+    getGameConfigStats,
 };
+
+function scanPngIds(dir: string, target: Set<number>): void {
+    if (!dir || !fs.existsSync(dir)) return;
+    for (const filename of fs.readdirSync(dir)) {
+        if (/^[1-9]\d*\.png$/i.test(filename)) target.add(Number(filename.slice(0, -4)));
+    }
+}
+
+function getGameConfigStats() {
+    const mutantImages = new Set<number>();
+    scanPngIds(path.join(getResourcePath('gameConfig'), 'seed_images_named', 'mutant'), mutantImages);
+    scanPngIds(path.join(getGameConfigOverlayDir(), 'seed_images_named', 'mutant'), mutantImages);
+    return {
+        plants: plantMap.size,
+        items: itemInfoMap.size,
+        seeds: seedItemMap.size,
+        fruits: getAllFruits().length,
+        illustrated: illustratedItemMap.size,
+        mutants: mutantEffectMap.size,
+        buffs: buffConfigMap.size,
+        goods: shopGoodsMap.size,
+        images: itemImageIds.size,
+        mutantImages: mutantImages.size,
+    };
+}

@@ -18,7 +18,7 @@ const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 const TRAVEL_METHODS = [
     'getTravelActivity', 'getTravelMap', 'getTravelDiaries', 'getTravelPass',
     'getTravelCardHolders', 'claimTravelPass', 'placeTravelItem', 'sendTravelInvite',
-    'acceptTravelInvite', 'refuseTravelInvite', 'claimTravelInitialItem',
+    'acceptTravelInvite', 'claimTravelInitialItem',
     'claimTravelLetter', 'claimTravelSettle', 'buyTravelFood', 'unlockTravelCard',
     'withdrawTravelDog', 'deployTravelDog', 'getBookProgress', 'claimBookProgressReward',
 ];
@@ -44,7 +44,6 @@ const TRAVEL_ROUTES = [
     '/api/activity-center/travel/place',
     '/api/activity-center/travel/invite/send',
     '/api/activity-center/travel/invite/accept',
-    '/api/activity-center/travel/invite/refuse',
     '/api/activity-center/travel/initial/claim',
     '/api/activity-center/travel/letter/claim',
     '/api/activity-center/travel/settle/claim',
@@ -56,10 +55,9 @@ const TRAVEL_ROUTES = [
 ];
 
 test('worker 的 API 分发覆盖全部旅行方法', () => {
-    const src = read('core/src/core/worker.ts');
-    const cases = new Set([...src.matchAll(/case '([^']+)'/g)].map(match => match[1]));
+    const src = read('core/src/core/worker-api.ts');
     for (const method of TRAVEL_METHODS) {
-        assert.ok(cases.has(method), `worker.ts 缺少 case '${method}'，前端调用会落到 Unknown method`);
+        assert.match(src, new RegExp(`\\b${method}\\b`), `worker-api.ts 缺少 ${method}，前端调用会落到 Unknown method`);
     }
 });
 
@@ -72,15 +70,15 @@ test('data-provider 暴露全部旅行方法', () => {
 
 test('自动化开关进入类型、默认值、白名单与期限归一化', () => {
     const types = read('core/src/types/config.ts');
-    const store = read('core/src/models/store/shared-state.ts');
+    const store = read('core/src/config/account-config-rules.ts');
     for (const key of TRAVEL_SWITCHES) {
         assert.match(types, new RegExp(`\\b${key}: boolean`), `AutomationConfig 缺少 ${key}`);
         assert.match(store, new RegExp(`\\b${key}: (true|false)`), `DEFAULT_ACCOUNT_CONFIG 缺少 ${key}`);
     }
     // 白名单由默认配置的键推导，新增字段会自动放行；确认没有写死成静态列表。
     assert.match(store, /ALLOWED_AUTOMATION_KEYS[^=]*=\s*new Set\(Object\.keys\(DEFAULT_ACCOUNT_CONFIG\.automation\)\)/);
-    assert.match(store, /require\('\.\.\/\.\.\/config\/travel-activity-window'\)/);
-    assert.match(store, /normalizeTravelSwitches\(cfg\.automation/);
+    assert.match(store, /require\('\.\/travel-activity-window'\)/);
+    assert.match(store, /normalizeTravelSwitches\(automation/);
     assert.match(store, /travel_auto_enabled: false/, '主开关必须默认关闭');
     assert.match(store, /travel_auto_buy_allow_gold: true/);
     assert.match(store, /travel_auto_buy_allow_coupon: false/);
@@ -143,7 +141,7 @@ test('上线后实网修复已落地（结算兜底 / 邀请重试 / 只读并�
     const travel = read('core/src/services/activity-center/travel.ts');
     const auto = read('core/src/services/travel-auto.ts');
     const proto = read('core/src/proto/travelpb.proto');
-    const worker = read('core/src/core/worker.ts');
+    const worker = read('core/src/core/worker-api.ts');
     // 归家待结算时 cities 可能缺失；1049003 自动补领并重发，且不能重入互斥队列。
     assert.match(travel, /function journeyInProgress\(/);
     assert.match(travel, /code=1049003/);

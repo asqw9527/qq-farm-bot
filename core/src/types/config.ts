@@ -1,5 +1,6 @@
 import type { NotificationTypes } from '../config/notification-types';
 import type { RanchAutomationConfig } from '../config/ranch-automation';
+import type { MysteryShopBuyType, MysteryShopSeedTier } from '../config/mystery-shop-policy';
 export {};
 export type PlantingStrategy =
   | 'preferred'
@@ -8,9 +9,13 @@ export type PlantingStrategy =
   | 'max_fert_exp'
   | 'max_profit'
   | 'max_fert_profit'
-  | 'bag_priority';
+  | 'bag_priority'
+  | 'bag_smart'
+  | 'task_priority';
 
-export type BagSeedFallbackStrategy = Exclude<PlantingStrategy, 'bag_priority'>;
+// 任务作物优先只决定"先种任务需要的种子"，后续补种仍走第二优先策略；
+// bag_smart 自带“背包与商店比较、剩余回退 max_exp”逻辑，同样不能作为第二优先回退项。
+export type BagSeedFallbackStrategy = Exclude<PlantingStrategy, 'bag_priority' | 'bag_smart' | 'task_priority'>;
 
 export type FertilizerMode = 'both' | 'normal' | 'organic' | 'smart' | 'none' | 'normal_ripen' | 'organic_ripen';
 
@@ -20,6 +25,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   farm: boolean;
   farm_harvest_tiangong: boolean;
   farm_push: boolean;
+  farm_illustrated: boolean;
   land_upgrade: boolean;
   friend: boolean;
   friend_auto_accept: boolean;
@@ -28,22 +34,68 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_help: boolean;
   friend_bad: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友顺带帮收成熟作物 */
+  friend_close_help_harvest: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友用自己背包种子帮种空地 */
+  friend_close_help_plant: boolean;
   task: boolean;
   fertilizer_gift: boolean;
+  /** 每日自动打开同气连枝礼包（101351，农场侧）。 */
+  open_companion_gift: boolean;
   fertilizer_buy_organic: boolean;
   fertilizer_buy_normal: boolean;
   mystery_shop_auto_buy: boolean;
+  mystery_shop_buy_types: MysteryShopBuyType[];
+  mystery_shop_seed_tiers: MysteryShopSeedTier[];
+  mystery_shop_seed_ids: number[];
   mystery_shop_allow_gold: boolean;
   mystery_shop_allow_coupon: boolean;
   mystery_shop_allow_gold_bean: boolean;
-  mystery_shop_allow_diamond: boolean;
   mystery_shop_arrival_notify: boolean;
   mystery_shop_purchase_notify: boolean;
-  /** 川蜀纪行 · 宠物旅行：主开关默认关，开启后才按下面粒度执行写动作。 */
+  rare_shop_auto_refresh: boolean;
+  rare_shop_allow_gold: boolean;
+  rare_shop_only_locked_mutant_illustrated: boolean;
+  rare_shop_purchase_notify: boolean;
+  /**
+   * 好友互动自动化（密友玩法）：对选定好友放农场级互动道具、领取密友互动与等级的奖励。
+   * 默认关闭；即便开启，放道具也只针对 close_friend_auto_gids 里显式勾选的好友，不遍历全部好友。
+   */
+  close_friend_auto_enabled: boolean;
+  close_friend_auto_interval_minutes: number;
+  close_friend_auto_place_item: boolean;
+  close_friend_auto_claim_reward: boolean;
+  close_friend_auto_gids: number[];
+  sell: boolean;
+  fertilizer: FertilizerMode;
+  fertilizer_multi_season: boolean;
+  fertilizer_land_types: FertilizerLandType[];
+  fertilizer_smart_seconds: number;
+  skip_own_weed_bug: boolean;
+  /**
+   * 巡田自动务农时清掉地里已放置的地块级互动道具（黄金虫 301101、足球 301102、乌云 5006）。
+   * 这三类只有农场主自己能清，好友帮助清不掉；关掉后自动模式留着不处理，手动「一键务农」不受影响。
+   */
+  golden_bug_clear: boolean;
+  /**
+   * 好友捣乱时优先用背包里的黄金虫（301101）代替普通虫。
+   * 受 goldenBugKeepCount（背包保留数量）与 goldenBugRoundLimit（单轮上限）约束，
+   * 且只在「好友捣乱」主开关开启时才会用——不会因为开了这个细分开关就额外去放虫。
+   */
+  friend_golden_bug: boolean;
+  /**
+   * 自动领取节令小札 / 节令奖励。
+   * 只领服务端明确可领取（V2 窗口开放且未领）的那几条，不猜状态、不重复提交。
+   */
+  star_solar_claim: boolean;
+  /** 宠物旅行自动化主开关；关闭时所有旅行写动作都不排程。 */
   travel_auto_enabled: boolean;
   travel_auto_claim_letter: boolean;
   travel_auto_claim_settle: boolean;
   travel_auto_claim_pass: boolean;
+  /** 出行初始道具（见面礼）：空请求、服务端幂等，重复调用不会重复发奖。 */
+  travel_auto_claim_initial: boolean;
+  /** @deprecated 旧的自动出游开关，已合并进 travel_auto_enabled；保留字段只为兼容旧配置。 */
   travel_auto_start_trip: boolean;
   travel_auto_buy_food: boolean;
   /** 库存为 0 时允许用来买食物的货币：默认只开金币。 */
@@ -51,31 +103,43 @@ export interface AutomationConfig extends RanchAutomationConfig {
   travel_auto_buy_allow_coupon: boolean;
   travel_auto_buy_allow_diamond: boolean;
   travel_auto_guard_swap: boolean;
-  /** 图鉴进度 / 文创藏品自动动作，默认关；30 分钟节流，达标才领/激活。 */
+  /** 自动收取好友赠来的明信片（重复卡会由服务端折成碎片，一并收下） */
+  travel_auto_claim_card: boolean;
+  /** 自动领取四川图鉴（卡册）进度达标但还没领的档位奖励 */
   travel_auto_claim_book_progress: boolean;
+  /** 自动激活文创藏品（0→1 星，只激活不升星） */
   travel_auto_activate_collection: boolean;
-  /** 琼酿换万金：领种子/酿造出售默认开，涉及付费货币的商城购买默认关。 */
-  qingmei_auto_claim_seed: boolean;
-  qingmei_auto_brew_sell: boolean;
-  qingmei_auto_buy_coupon: boolean;
-  qingmei_auto_buy_diamond: boolean;
-  sell: boolean;
-  fertilizer: FertilizerMode;
-  fertilizer_multi_season: boolean;
-  fertilizer_land_types: FertilizerLandType[];
-  fertilizer_smart_seconds: number;
-  skip_own_weed_bug: boolean;
+  /** 藏品总评分达标后自动领取对应档位的评分奖励（一次打包领取所有达标档） */
+  travel_auto_claim_collection_score: boolean;
+  /** 自动邀请同游：只在出发后 60 分钟窗口内、且只邀请白名单里的好友 */
+  travel_auto_invite: boolean;
+  /** 自动接受同游邀请：只接受白名单里的好友，自己已在旅行中时不接受 */
+  travel_auto_accept_invite: boolean;
+  /** 自动邀请白名单（好友 uid；空列表=一个都不邀请，不是「全部」） */
+  travel_auto_invite_uids: string[];
+  /** 自动接受白名单（好友 uid；空列表=一个都不接受） */
+  travel_auto_accept_uids: string[];
+  /**
+   * 巡田自动务农时跳过清理农场里已放置的互动道具（烟花 / 小兔子 / 大葱 / 青蛙）。
+   * 关掉自动清理后，这些道具会留在场上等农场主手动点燃，方便和朋友互动；
+   * 但同种道具同时在场上限为 1，不清理就无法继续放置。
+   */
+  skip_auto_social_cleanup: boolean;
   show_manual_fertilizer: boolean;
-  // 以薯换福（2026-11-25 ~ 2026-12-09）：会改状态的动作默认关闭，由用户主动开启。
-  yishu_claim_seed: boolean;
-  yishu_share: boolean;
-  yishu_auto_sell: boolean;
-  yishu_claim_commission: boolean;
-  yishu_sell_fallback_own: boolean;
-  yishu_scan_friend_limit: number;
-  yishu_scan_interval_minutes: number;
-  yishu_sell_min_count: number;
-  yishu_sell_after_time: string;
+  /** 宠物看护：看护时长不足目标天数时自动买狗粮并喂食 */
+  pet_auto_feed: boolean;
+  /** 目标看护天数（1~30，默认 3） */
+  pet_auto_feed_target_days: number;
+  /** 允许自动用点券买狗粮（默认关闭，钻石永不自动花） */
+  pet_auto_feed_use_coupon: boolean;
+  /** 琼酿换万金：每日自动领取黑布林种子 */
+  qingmei_auto_claim_seed: boolean;
+  /** 琼酿换万金：自动酿造并分享出售 */
+  qingmei_auto_brew_sell: boolean;
+  /** 琼酿换万金：自动用点券购买特惠商城的每日限购黑布林礼包（默认关闭） */
+  qingmei_auto_buy_coupon: boolean;
+  /** 琼酿换万金：自动用钻石购买特惠商城的永久限购黑布林礼包（默认关闭） */
+  qingmei_auto_buy_diamond: boolean;
 }
 
 export interface IntervalConfig {
@@ -101,6 +165,10 @@ export interface QuietHoursConfig {
 export interface AccountConfig {
   automation: AutomationConfig;
   plantingStrategy: PlantingStrategy;
+  /** 优先种植 2×2 作物（独立开关，可与任意策略叠加）。 */
+  prioritize2x2Crops: boolean;
+  /** 任务作物优先（独立开关，可与任意策略叠加；策略为 task_priority 时同样生效）。 */
+  prioritizeGrowthTasks: boolean;
   preferredSeedId: number;
   intervals: IntervalConfig;
   friendQuietHours: QuietHoursConfig;
@@ -110,7 +178,11 @@ export interface AccountConfig {
   friendBlacklist: number[];
   ranchFriendBlacklist: number[];
   plantBlacklist: number[];
+  /** 不自动偷的好友 gid 名单：只停偷菜，帮助与捣乱照旧，手动偷取不受影响。 */
+  stealBlacklist: number[];
   stealDelaySeconds: number;
+  /** 成熟后延迟 N 分钟才偷（0 = 成熟即偷）；范围 0–1440，上限一天。 */
+  stealMatureDelayMinutes: number;
   plantOrderRandom: boolean;
   plantDelaySeconds: number;
   fertilizerBuyOrganicCount: number;
@@ -123,6 +195,12 @@ export interface AccountConfig {
   bagSeedPriority: number[];
   /** 是否为明确排在前面的多格背包种子保留尚未连成布局的空地。 */
   bagSeedMultiLandReservationEnabled: boolean;
+  /** 背包种子优先级面板已见过的种子 ID（用于排序展示与新增种子识别）。 */
+  bagSeedKnownIds: number[];
+  /** 金虫放置：背包保留数量（低于该数量的金虫不投放）。 */
+  goldenBugKeepCount: number;
+  /** 金虫放置：单轮投放上限。 */
+  goldenBugRoundLimit: number;
   /** seedId -> 允许种植的土地类型。缺 key 视为不限制。 */
   bagSeedLandTypes: Record<string, FertilizerLandType[]>;
   bagSeedFallbackStrategy: BagSeedFallbackStrategy;
@@ -139,22 +217,48 @@ export interface OfflineReminderChannel {
   endpoint: string;
   token: string;
   secret: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpUser?: string;
+  smtpPass?: string;
+  senderName?: string;
+  recipientEmail?: string;
+  emailContent?: string;
 }
 
 export interface OfflineReminder {
-  notificationTypes: NotificationTypes;
-  channels: OfflineReminderChannel[];
+  notificationTypes?: NotificationTypes;
+  channels?: OfflineReminderChannel[];
   channel: string;
+  /** 离线提醒是否附加重登录链接：none / qq_link / qr_link。 */
+  reloginUrlMode: string;
   endpoint: string;
   token: string;
   secret: string;
   title: string;
   msg: string;
   offlineDeleteSec: number;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  senderName: string;
+  recipientEmail: string;
+  emailContent: string;
 }
 
 export interface UIConfig {
   theme: 'light' | 'dark';
+}
+
+export interface WxKickoutReloginConfig {
+  enabled: boolean;
+  /** 0 = 使用 5min → 30min → 1h → 3h 的递增退避。 */
+  delayMinutes: number;
+  /** 每日自动连回上限；0 = 不限次数，同时取消连续失败熔断。 */
+  dailyLimit: number;
+  /** 自定义延迟的绝对有效期 ISO 时间；空串 = 一直生效。 */
+  validUntil: string;
 }
 
 export interface LoginSettings {
@@ -162,6 +266,7 @@ export interface LoginSettings {
   qqQrLogin: boolean;
   napCatEndpoint: string;
   napCatSignature: string;
+  wxKickoutRelogin: WxKickoutReloginConfig;
 }
 
 export interface DeviceInfo {

@@ -5,9 +5,9 @@ import shareRewardInstances from '../activity-data/share-reward-instances.json';
 import pendingContent from '../activity-data/pending-content.json';
 
 const LongModule = require('long');
-const { sendMsgAsync, GatewayError, getUserState: getNetworkUserState } = require('../utils/network');
+const { sendMsgAsync, GatewayError, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
-const { getItemById, getItemImageById, getEffectiveSellInfo, getMutantEffectsByIds } = require('../config/gameConfig');
+const { getItemById, getItemImageById, getEffectiveSellInfo, getMutantEffectsByIds, getMutantEffectRaw } = require('../config/gameConfig');
 const { getServerTimeSec, getSystemDateKey } = require('../utils/utils');
 const { getBag, getBagItems } = require('./warehouse');
 const { getActivityWindows, getSellConditionContext } = require('./activity-windows');
@@ -20,6 +20,7 @@ const { createQixiActivityService } = require('./activity-center/qixi');
 const { createQingMeiActivityService } = require('./activity-center/qingmei');
 const { createPetDiaryService } = require('./activity-center/pet-diary');
 const { createYishuHuanfuActivityService } = require('./activity-center/yishuhuanfu');
+const { createWinterWishActivityService } = require('./activity-center/winter-wish');
 const { createTravelService } = require('./activity-center/travel');
 const {
     createEmptyCharityRedFlowerState,
@@ -238,6 +239,8 @@ const {
     exchangeStarSandGoods,
     lightConstellation,
     claimSolarTerm,
+    answerSolarTerm,
+    claimClaimableSolarTerms,
 } = createStellarActivityService({
     types,
     sendMsgAsync,
@@ -325,9 +328,8 @@ const {
 
 const {
     getCurrentQingMeiActivity,
-    getQingMeiMallOffers,
-    purchaseQingMeiMallOffer,
     claimQingMeiDailySeed,
+    purchaseQingMeiMallOffer,
     startQingMeiBrew,
     continueQingMeiBrew,
     settleQingMeiBrew,
@@ -338,6 +340,7 @@ const {
     getBag,
     getBagItems,
     getMutantEffectsByIds,
+    getMutantEffectRaw,
     getActivityWindows,
     getSystemDateKey,
     reportActivityShare,
@@ -351,7 +354,7 @@ const {
     activityWindowIsActive,
     serializeMutation,
     getActivityCenterSnapshot,
-    getUserState: getNetworkUserState,
+    getUserState,
 });
 
 function readBagBalances(bagReply: any, currencyIds: string[]): Map<string, string> {
@@ -390,6 +393,8 @@ function buildActivityDirectory(windows: any[], season: any, shop: any, solarTer
         const id = String(window?.id || '').trim();
         if (!id) continue;
         const shareInstance = shareRewardInstances.find(entry => entry.activityId === id);
+        // 分享子活动归属主活动页面，不在活动目录里单独显示卡片，避免同一玩法出现两个入口。
+        if ((shareInstance as any)?.hideInDirectory) continue;
         const placeholder = pendingContent.activities.find(entry => entry.activityIds.includes(id));
         const name = shareInstance?.title || String(window?.name || '').trim() || placeholder?.name || `活动 ${id}`;
         const startTime = Number(window?.beginTime) || 0;
@@ -497,6 +502,10 @@ async function buildActivityCenterSnapshot(shopOverride: any = null) {
             charityClaimDailyGift: !!charity,
             weatherResearch: !!weather,
             yishuHuanfu: !!yishuHuanfu,
+            yishuHuanfuClaimSeed: !!yishuHuanfu,
+            yishuHuanfuSell: !!yishuHuanfu,
+            yishuHuanfuShare: !!yishuHuanfu,
+            yishuHuanfuExchange: !!yishuHuanfu,
         },
         actions,
         errors: {
@@ -553,7 +562,7 @@ const petDiaryService = createPetDiaryService({
     serializeMutation, getCurrentSolarTerms,
 });
 
-// 以薯换福：与主活动服务共用同一份网关/背包/时间依赖。
+const { getUserState: getNetworkUserState } = require('../utils/network');
 const yishuHuanfuService = createYishuHuanfuActivityService({
     types, sendMsgAsync, getBag, getSystemDateKey, getServerTimeSec,
     int64String, int64Number, bytesToText, itemDto, textContent,
@@ -566,16 +575,23 @@ async function getCurrentYishuHuanfuActivity() {
     return yishuHuanfuService.getCurrentYishuHuanfuActivity();
 }
 
+const winterWishService = createWinterWishActivityService();
+
+const travelService = createTravelService({
+    types, sendMsgAsync, getBag, getBagItems, getServerTimeSec,
+    int64String, int64Number, itemDto, businessError, serializeMutation,
+    // 明信片持卡回包（GetFriendCardCounts）只有 uid，没有昵称：缺名字时回退到好友列表。
+    // 好友列表自己会合并同优先级请求，这里按低优先级取，不抢巡田/活动的通道。
+    getFriendList: (forceSync: boolean, priority: 'low' | 'normal') => (
+        require('./friend/api').getAllFriends(forceSync, priority)
+    ),
+});
+
 function serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
     const result = mutationTail.then(operation, operation);
     mutationTail = result.then(() => undefined, () => undefined);
     return result;
 }
-
-const travelService = createTravelService({
-    types, sendMsgAsync, getBag, getBagItems, getServerTimeSec,
-    int64String, int64Number, itemDto, businessError, serializeMutation,
-});
 
 module.exports = {
     getPetDiary: petDiaryService.getPetDiary,
@@ -611,10 +627,11 @@ module.exports = {
     exchangeStarSandGoods,
     lightConstellation,
     claimSolarTerm,
+    answerSolarTerm,
+    claimClaimableSolarTerms,
     getCurrentQingMeiActivity,
-    getQingMeiMallOffers,
-    purchaseQingMeiMallOffer,
     claimQingMeiDailySeed,
+    purchaseQingMeiMallOffer,
     startQingMeiBrew,
     continueQingMeiBrew,
     settleQingMeiBrew,
@@ -625,32 +642,46 @@ module.exports = {
     claimCharityRedFlowerDailyGift,
     claimCharityRedFlowerProgressReward,
     getCurrentYishuHuanfuActivity: yishuHuanfuService.getCurrentYishuHuanfuActivity,
+    getWinterWishActivity: winterWishService.getWinterWishActivity,
+    drawWinterWish: winterWishService.drawWinterWish,
+    exchangeWinterWishGoods: winterWishService.exchangeWinterWishGoods,
     claimYishuHuanfuSeeds: yishuHuanfuService.claimYishuHuanfuSeeds,
-    queryYishuHuanfuShop: yishuHuanfuService.queryYishuHuanfuShop,
-    scanYishuHuanfuFriendShops: yishuHuanfuService.scanYishuHuanfuFriendShops,
     sellYishuHuanfuSweetPotato: yishuHuanfuService.sellYishuHuanfuSweetPotato,
     refreshYishuHuanfuQuote: yishuHuanfuService.refreshYishuHuanfuQuote,
     queryYishuHuanfuCatalog: yishuHuanfuService.queryYishuHuanfuCatalog,
     queryYishuHuanfuRecords: yishuHuanfuService.queryYishuHuanfuRecords,
     claimYishuHuanfuCommission: yishuHuanfuService.claimYishuHuanfuCommission,
+    queryYishuHuanfuShop: yishuHuanfuService.queryYishuHuanfuShop,
+    scanYishuHuanfuFriendShops: yishuHuanfuService.scanYishuHuanfuFriendShops,
     exchangeYishuHuanfuGoods: yishuHuanfuService.exchangeYishuHuanfuGoods,
     shareYishuHuanfuShop: yishuHuanfuService.shareYishuHuanfuShop,
     importYishuHuanfuShareKey: yishuHuanfuService.importYishuHuanfuShareKey,
     forgetYishuHuanfuShareKey: yishuHuanfuService.forgetYishuHuanfuShareKey,
-    probeYishuHuanfuShop: yishuHuanfuService.probeYishuHuanfuShop,
     // 川蜀纪行 · 宠物旅行
     getTravelActivity: travelService.getTravelActivity,
+    getTravelTrip: travelService.getTravelTrip,
+    getTravelMemory: travelService.getTravelMemory,
+    getTravelInvites: travelService.getTravelInvites,
     getTravelMap: travelService.getTravelMap,
     getTravelDiaries: travelService.getTravelDiaries,
     getTravelPass: travelService.getTravelPass,
+    /** 明信片：碎片解锁 + 好友持卡查询 + 社交收件箱（CardBookService） */
     getTravelCardHolders: travelService.getTravelCardHolders,
+    getTravelCardInbox: travelService.getTravelCardInbox,
+    giftTravelCard: travelService.giftTravelCard,
+    requestTravelCard: travelService.requestTravelCard,
+    claimTravelCardGift: travelService.claimTravelCardGift,
+    agreeTravelCardRequest: travelService.agreeTravelCardRequest,
+    declineTravelCardRequest: travelService.declineTravelCardRequest,
+    markTravelCardsRead: travelService.markTravelCardsRead,
+    /** 图鉴进度只读快照（自动化用） */
     getBookProgress: travelService.getBookProgress,
+    /** 四川图鉴进度奖励（CardBookService.ClaimBookProgressReward） */
     claimBookProgressReward: travelService.claimBookProgressReward,
     claimTravelPass: travelService.claimTravelPass,
     placeTravelItem: travelService.placeTravelItem,
     sendTravelInvite: travelService.sendTravelInvite,
     acceptTravelInvite: travelService.acceptTravelInvite,
-    refuseTravelInvite: travelService.refuseTravelInvite,
     claimTravelInitialItem: travelService.claimTravelInitialItem,
     claimTravelLetter: travelService.claimTravelLetter,
     claimTravelSettle: travelService.claimTravelSettle,

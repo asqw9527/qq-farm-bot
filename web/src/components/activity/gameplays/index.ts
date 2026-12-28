@@ -22,11 +22,14 @@ const gameplayModules: Record<ActivityGameplayKey, ActivityGameplayModule> = {
   weather: weatherGameplay,
   yishuhuanfu: yishuHuanfuGameplay,
   chuanshu: chuanshuGameplay,
+  winterwish: { key: 'winterwish', defaultTab: 'winterwish', tabs: ['winterwish'] },
 }
 
 function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayKey | null {
   if (activity.detailTarget === 'wish' || activity.detailTarget === 'happy')
     return activity.detailTarget
+  if (activity.gameplayKey === 'winterwish' || activity.detailTarget === 'winterwish')
+    return 'winterwish'
   if (activity.gameplayKey)
     return activity.gameplayKey
   if (activity.detailTarget === 'pet' || activity.activityIds.some(id => ['2026090100', '2026090101', '2026090102', '2026090103'].includes(id)))
@@ -61,6 +64,8 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'yishuhuanfu'
   if (['2026122500', '2026122501'].some(id => activityIds.has(id)))
     return 'chuanshu'
+  if (['2026122200', '2026122201', '2026122202', '2026122204', '2026122205'].some(id => activityIds.has(id)))
+    return 'winterwish'
 
   const name = activity.name.trim()
   if (name.includes('雨落成诗'))
@@ -75,6 +80,8 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'yishuhuanfu'
   if (name.includes('川蜀纪行'))
     return 'chuanshu'
+  if (name.includes('雪乡围炉'))
+    return 'winterwish'
   if (/千星|星砂|星宿|节令/.test(name))
     return 'stellar'
   return null

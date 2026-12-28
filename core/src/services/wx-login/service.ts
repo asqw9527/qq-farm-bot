@@ -417,6 +417,7 @@ export class WxLoginService {
         return getNativeWxLoginCode(session.loginBuffer, appId);
     }
 
+
     destroy(session: WxLoginSession): void {
         session.cookies?.clear();
         session.state = undefined;

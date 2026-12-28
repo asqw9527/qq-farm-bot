@@ -4,6 +4,8 @@ export interface RanchFriend {
     gid: number;
     name: string;
     avatarUrl: string;
+    /** 好友的牧场等级（GameFriend field 25，实测与 EnterHomesteadReply.basic.big_farm_level 一致）；0 表示未下发。 */
+    bigFarmLevel: number;
     canSteal: boolean;
     canHelp: boolean;
     canMidwife: boolean;
@@ -28,7 +30,7 @@ let cache: (RosterScope & { friends: RanchFriend[]; expiresAt: number }) | null 
 let sync: (RosterScope & { offset: number; friends: Map<number, RanchFriend> }) | null = null;
 
 // 实包核对：can_steal 按当前账号计算，偷过后变为 false；can_help 排除当前账号自己投放的蚊子。
-function farmStatus(status: any, statusAtMs: number): Omit<RanchFriend, 'gid' | 'name' | 'avatarUrl'> {
+function farmStatus(status: any, statusAtMs: number): Omit<RanchFriend, 'gid' | 'name' | 'avatarUrl' | 'bigFarmLevel'> {
     return {
         canSteal: status.can_steal, stealLotCount: status.steal_lot_count,
         canHelp: status.can_help, helpCount: status.help_count,
@@ -58,7 +60,10 @@ export async function refreshRanchFriendStatus(friends: RanchFriend[], start: nu
     const statusAtMs = Date.now();
     for (const row of rows) {
         const friend = byGid.get(toNum(row.gid));
-        if (friend && row.big_farm_status) Object.assign(friend, farmStatus(row.big_farm_status, statusAtMs));
+        if (!friend) continue;
+        if (row.big_farm_status) Object.assign(friend, farmStatus(row.big_farm_status, statusAtMs));
+        const level = toNum(row.big_farm_level);
+        if (level > 0) friend.bigFarmLevel = level;
     }
     return [...byGid.keys()];
 }
@@ -93,6 +98,7 @@ export async function getRanchFriendList(checkpoint?: (completedBatch: boolean) 
                 gid,
                 name: friend.name.trim() || friend.remark.trim() || `GID:${gid}`,
                 avatarUrl: friend.avatar_url.trim(),
+                bigFarmLevel: Math.max(0, toNum(friend.big_farm_level) || 0),
                 ...farmStatus(friend.big_farm_status, statusAtMs),
             });
         }

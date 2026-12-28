@@ -117,7 +117,7 @@ test('parallel QQ and WeChat workers select their own protocol, App ID and WASM'
         `, { eval: true, workerData: { root: path.resolve(__dirname, '../dist'), platform } });
         worker.once('message', resolve);
         worker.once('error', reject);
-        worker.once('exit', code => { if (code) reject(new Error('Worker failed: ' + code)); });
+        worker.once('exit', code => { if (code) reject(new Error(`Worker failed: ${  code}`)); });
     })));
     for (const item of result) {
         assert.equal(item.version, `1.15.0.2_${item.platform}`);
@@ -130,8 +130,55 @@ test('parallel QQ and WeChat workers select their own protocol, App ID and WASM'
     assert.equal(result[1].host.appId, 'wx5306c5978fdb76e4');
     assert.equal(result[1].host.deviceText, undefined);
     assert.equal(result[1].host.userDataPath, undefined);
+    // 2026-12-28 QQ/微信 TSDK 分别更新到 v3.9.0.1798376485 / v3.9.0.1798375661。
     assert.notEqual(result[0].build.file, result[1].build.file);
-    assert.notEqual(result[0].build.sha256, result[1].build.sha256);
+    assert.equal(result[0].build.version, 'v3.9.0.1798376485');
+    assert.equal(result[1].build.version, 'v3.9.0.1798375661');
+    assert.equal(result[0].build.sha256, '354e69c49b7cfba706229a0adfd8aca46c235120d537913980670931c25d43d6');
+    assert.equal(result[1].build.sha256, 'ab251328dbf0e232e14bff51a40e8d8b6471ecb86974142de5977018ee9365fa');
+});
+
+test('previous built-in default version migrates even when it was saved later than the new evidence time', () => {
+    const h = memoryStore({
+        clientVersion: '1.18.3.29_20261223',
+        clientVersionUpdatedAt: Date.now(),
+        deviceInfo: { clientVersion: '1.18.3.29_20261223', os: 'Windows' },
+    });
+    const saved = h.store.getSystemConfig();
+    assert.equal(saved.clientVersion, config.DEFAULT_CLIENT_VERSION);
+    assert.equal(saved.deviceInfo.clientVersion, config.DEFAULT_CLIENT_VERSION);
+    assert.equal(saved.clientVersionUpdatedAt, config.DEFAULT_CLIENT_VERSION_UPDATED_AT);
+    assert.equal(h.saved().systemConfig.clientVersion, config.DEFAULT_CLIENT_VERSION);
+});
+
+test('editing the top-level client version is not reverted by the stale deviceInfo copy', () => {
+    const h = memoryStore(null);
+    const defaults = config.getDefaultSystemConfig();
+    h.store.setSystemConfig({ ...defaults });
+    const current = h.store.getSystemConfig();
+    const nextVersion = '1.18.9.9_20261220';
+    const saved = h.store.setSystemConfig({
+        ...current,
+        clientVersion: nextVersion,
+        deviceInfo: { ...current.deviceInfo, clientVersion: current.clientVersion },
+    });
+    assert.equal(saved.clientVersion, nextVersion);
+    assert.equal(saved.deviceInfo.clientVersion, nextVersion);
+    assert.ok(saved.clientVersionUpdatedAt > config.DEFAULT_CLIENT_VERSION_UPDATED_AT);
+});
+
+test('editing the WeChat version keeps the QQ version and device snapshot intact', () => {
+    const h = memoryStore(null);
+    const defaults = config.getDefaultSystemConfig();
+    h.store.setSystemConfig({ ...defaults });
+    const current = h.store.getSystemConfig();
+    const saved = h.store.setSystemConfig({
+        ...current,
+        wxClientVersion: '1.18.9.9_wx',
+    });
+    assert.equal(saved.wxClientVersion, '1.18.9.9_wx');
+    assert.equal(saved.clientVersion, config.DEFAULT_CLIENT_VERSION);
+    assert.equal(saved.deviceInfo.clientVersion, config.DEFAULT_CLIENT_VERSION);
 });
 
 test('saving or resetting connection settings never restarts live QQ or WeChat accounts', () => {
@@ -141,8 +188,14 @@ test('saving or resetting connection settings never restarts live QQ or WeChat a
         const h = memoryStore(null);
         const { mountAccountRoutes } = load('controllers/admin/account-routes.js', { '../../models/store': h.store });
         let broadcasts = 0;
-        // 路由现在带有 requireAdmin 中间件，mock 取最后一个 handler 并注入管理员身份。
-        const register = (route, ...handlers) => routes.set(route, handlers[handlers.length - 1]);
+        const register = (route, ...handlers) => routes.set(route, (req, res) => {
+            let index = 0;
+            const next = () => {
+                const handler = handlers[++index];
+                if (handler) handler(req, res, next);
+            };
+            if (handlers[0]) handlers[0](req, res, next);
+        });
         mountAccountRoutes({ get: register, post: register, delete() {}, put() {} }, { provider: {
             getAccounts: () => ({ accounts: [{ id: 'qq' }, { id: 'wx' }] }),
             isAccountRunning: () => true,
@@ -150,12 +203,13 @@ test('saving or resetting connection settings never restarts live QQ or WeChat a
             broadcastConfig: () => broadcasts++,
         } });
         let response;
-        const res = { json: value => { response = value; } };
-        const adminReq = { currentUser: { username: 'admin', role: 'admin' }, body: {} };
-        routes.get('/api/settings/system-config')({ ...adminReq, body: { ...saved, wxClientVersion: 'wx-changed' } }, res);
+        const res = { status: () => res, json: value => { response = value; } };
+        const adminReq = { currentUser: { role: 'admin' } };
+        const next = () => {};
+        routes.get('/api/settings/system-config')({ ...adminReq, body: { ...saved, wxClientVersion: 'wx-changed' } }, res, next);
         assert.equal(response.ok, true);
         assert.equal(response.data.saved.wxClientVersion, 'wx-changed');
-        routes.get('/api/settings/system-config/reset')(adminReq, res);
+        routes.get('/api/settings/system-config/reset')(adminReq, res, next);
         assert.equal(response.ok, true);
         assert.equal(response.data.current.wxClientVersion, config.DEFAULT_WX_CLIENT_VERSION);
         assert.equal(broadcasts, 2);

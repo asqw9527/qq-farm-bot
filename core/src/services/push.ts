@@ -5,6 +5,8 @@ import { isPushChannelConfigured, PUSHOO_CHANNELS } from '../config/push-channel
  */
 
 const crypto = require('node:crypto');
+const net = require('node:net');
+const tls = require('node:tls');
 const axios = require('axios').default;
 const pushoo = require('pushoo').default;
 
@@ -123,12 +125,143 @@ async function sendMeowMessage(payload: any): Promise<any> {
  * @param payload.content 必填 推送内容
  * @returns 推送结果
  */
+function encodeMimeHeader(text: string): string {
+    return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
+}
+
+function sendSmtpMessage(payload: any = {}): Promise<any> {
+    const smtpHost = assertRequiredText('SMTP 服务器地址', payload.smtpHost);
+    const smtpPort = Number.parseInt(payload.smtpPort, 10) || 465;
+    const smtpUser = assertRequiredText('邮箱账号', payload.smtpUser);
+    const smtpPass = assertRequiredText('授权码', payload.smtpPass);
+    const recipientRaw = assertRequiredText('收件人邮箱', payload.recipientEmail);
+    const recipients = recipientRaw.split(/[,;\s]+/).map((s: string) => s.trim()).filter(Boolean);
+    if (recipients.length === 0) {
+        return Promise.reject(new Error('收件人邮箱不能为空'));
+    }
+    const senderName = String(payload.senderName || '').trim();
+    const title = assertRequiredText('title', payload.title);
+    const content = assertRequiredText('content', payload.content);
+
+    return new Promise((resolve, reject) => {
+        const useDirectTls = smtpPort === 465;
+        let socket: any = useDirectTls
+            ? tls.connect({ host: smtpHost, port: smtpPort, servername: smtpHost, rejectUnauthorized: true })
+            : net.createConnection({ host: smtpHost, port: smtpPort });
+
+        let settled = false;
+        let buffer = '';
+        let collected: string[] = [];
+        const pendingResolvers: Array<(resp: { code: number; text: string }) => void> = [];
+        const pendingRejecters: Array<(err: Error) => void> = [];
+
+        const finish = (err: Error | null, res?: any) => {
+            if (settled) return;
+            settled = true;
+            try { socket.destroy(); } catch {}
+            if (err) {
+                while (pendingRejecters.length) pendingRejecters.shift()!(err);
+                reject(err);
+            } else {
+                resolve(res);
+            }
+        };
+
+        const attachListeners = (sock: any) => {
+            sock.setTimeout(15000);
+            sock.on('timeout', () => finish(new Error('SMTP 连接超时')));
+            sock.on('error', (err: Error) => finish(new Error(`SMTP 连接错误: ${err.message}`)));
+            sock.on('data', (chunk: Buffer) => {
+                buffer += chunk.toString('utf8');
+                const lines = buffer.split('\r\n');
+                buffer = lines.pop() || '';
+                for (const line of lines) {
+                    if (!line) continue;
+                    collected.push(line);
+                    const match = line.match(/^(\d{3})([ -])(.*)$/);
+                    if (match && match[2] === ' ') {
+                        const code = Number.parseInt(match[1], 10);
+                        const text = collected.join('\n');
+                        collected = [];
+                        if (pendingResolvers.length) {
+                            pendingRejecters.shift();
+                            pendingResolvers.shift()!({ code, text });
+                        }
+                    }
+                }
+            });
+        };
+
+        const readResponse = (): Promise<{ code: number; text: string }> => new Promise((res, rej) => {
+            pendingResolvers.push(res);
+            pendingRejecters.push(rej);
+        });
+
+        const sendCmd = async (cmd: string, expectedCodes: number[]): Promise<{ code: number; text: string }> => {
+            const p = readResponse();
+            socket.write(`${cmd}\r\n`, 'utf8');
+            const resp = await p;
+            if (!expectedCodes.includes(resp.code)) {
+                throw new Error(`SMTP 响应异常 (${resp.code}): ${resp.text}`);
+            }
+            return resp;
+        };
+
+        attachListeners(socket);
+
+        (async () => {
+            const greeting = await readResponse();
+            if (greeting.code !== 220) {
+                throw new Error(`SMTP 握手失败 (${greeting.code}): ${greeting.text}`);
+            }
+            await sendCmd('EHLO localhost', [250]);
+            if (!useDirectTls) {
+                await sendCmd('STARTTLS', [220]);
+                socket.removeAllListeners('data');
+                socket.removeAllListeners('error');
+                socket.removeAllListeners('timeout');
+                socket = tls.connect({ socket, servername: smtpHost, rejectUnauthorized: true });
+                buffer = '';
+                attachListeners(socket);
+                await sendCmd('EHLO localhost', [250]);
+            }
+            await sendCmd('AUTH LOGIN', [334]);
+            await sendCmd(Buffer.from(smtpUser, 'utf8').toString('base64'), [334]);
+            await sendCmd(Buffer.from(smtpPass, 'utf8').toString('base64'), [235]);
+            await sendCmd(`MAIL FROM:<${smtpUser}>`, [250]);
+            for (const rcpt of recipients) {
+                await sendCmd(`RCPT TO:<${rcpt}>`, [250, 251]);
+            }
+            await sendCmd('DATA', [354]);
+            const fromHeader = senderName
+                ? `${encodeMimeHeader(senderName)} <${smtpUser}>`
+                : `<${smtpUser}>`;
+            const bodyBase64 = Buffer.from(content, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
+            const rawEmail = [
+                `From: ${fromHeader}`,
+                `To: ${recipients.map((r: string) => `<${r}>`).join(', ')}`,
+                `Subject: ${encodeMimeHeader(title)}`,
+                `Date: ${new Date().toUTCString()}`,
+                'MIME-Version: 1.0',
+                'Content-Type: text/plain; charset=UTF-8',
+                'Content-Transfer-Encoding: base64',
+                '',
+                bodyBase64,
+                '.',
+            ].join('\r\n');
+            const dataResp = await sendCmd(rawEmail, [250]);
+            try { await sendCmd('QUIT', [221]); } catch {}
+            finish(null, { code: '0', msg: '邮件发送成功', detail: dataResp.text });
+        })().catch((err: Error) => finish(err));
+    });
+}
+
 async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code: string; msg: string; raw: any }> {
     const channel: string = assertRequiredText('channel', payload.channel);
     const endpoint: string = String(payload.endpoint || '').trim();
     const rawToken: string = String(payload.token || '').trim();
     const secret: string = String(payload.secret || '').trim();
-    const token: string = channel === 'webhook' || channel === 'dingtalk'
+    const token: string = channel === 'webhook' || channel === 'dingtalk' || channel === 'smtp'
         ? rawToken
         : assertRequiredText('token', rawToken);
     const title: string = assertRequiredText('title', payload.title);
@@ -144,11 +277,13 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
     if (token) request.token = token;
     if (channel === 'webhook') request.options = options;
 
-    const result: any = channel === 'dingtalk'
-        ? await sendDingTalkMessage({ endpoint, token, secret, title, content })
-        : channel === 'meow'
-            ? await sendMeowMessage({ endpoint, token, title, content })
-            : await pushoo(channel, request);
+    const result: any = channel === 'smtp'
+        ? await sendSmtpMessage({ ...payload, title, content })
+        : channel === 'dingtalk'
+            ? await sendDingTalkMessage({ endpoint, token, secret, title, content })
+            : channel === 'meow'
+                ? await sendMeowMessage({ endpoint, token, title, content })
+                : await pushoo(channel, request);
 
     const raw: any = (result && typeof result === 'object') ? result : { data: result };
     const hasError = Boolean(raw.error) || raw.ok === false || raw.success === false || raw.status === 'failed';
@@ -171,6 +306,7 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
 function pushChannelError(entry: OfflineReminderChannel, required: boolean): string {
     if (!PUSHOO_CHANNELS.has(entry.channel)) return '不支持的推送渠道';
     if (required && !isPushChannelConfigured(entry)) {
+        if (entry.channel === 'smtp') return 'SMTP 邮件需要填写服务器地址、邮箱账号、授权码和收件人邮箱';
         if (entry.channel === 'webhook') return 'Webhook 渠道需要填写接口地址';
         if (entry.channel === 'dingtalk') return '钉钉渠道需要填写 Webhook 地址';
         return '当前推送渠道需要填写 Token';
@@ -189,9 +325,13 @@ function pushChannelError(entry: OfflineReminderChannel, required: boolean): str
 async function sendPushChannels(
     channels: OfflineReminderChannel[], message: { title: string; content: string }, send = sendPushooMessage,
 ) {
-    return Promise.all(channels.map(async ({ channel, endpoint, token, secret }) => {
+    return Promise.all(channels.map(async ({ channel, endpoint, token, secret, smtpHost, smtpPort, smtpUser, smtpPass, senderName, recipientEmail, emailContent }) => {
         try {
-            const result = await send({ channel, endpoint, token, secret, ...message });
+            const result = await send({
+                channel, endpoint, token, secret,
+                smtpHost, smtpPort, smtpUser, smtpPass, senderName, recipientEmail, emailContent,
+                ...message,
+            });
             return { ...result, channel };
         } catch (error) {
             return { channel, ok: false, msg: error instanceof Error ? error.message : String(error) };

@@ -1,13 +1,13 @@
 import type { GlobalConfig, LoginSettings, OfflineReminder, SystemConfig, UIConfig } from '../../types/config';
-import { normalizeNotificationTypes } from '../../config/notification-types';
-import { isPushChannelConfigured, readPushChannels, singlePushChannel } from '../../config/push-channels';
 export {};
 
 const { DEFAULT_CLIENT_VERSION, DEFAULT_WX_CLIENT_VERSION, DEFAULT_TIME_ZONE, normalizeTimeZone, resolveClientVersionUpdatedAt } = require('../../config/config');
+const { normalizeWxKickoutRelogin } = require('../../services/wx-login/reconnect-config');
 
 const sharedState = require('./shared-state');
 
 const {
+    PUSHOO_CHANNELS,
     DEFAULT_OFFLINE_REMINDER,
     DEFAULT_LOGIN_SETTINGS,
     globalConfig,
@@ -22,24 +22,75 @@ function normalizeOfflineReminder(input: unknown): OfflineReminder {
     if (!Number.isFinite(offlineDeleteSec) || offlineDeleteSec < 0) {
         offlineDeleteSec = DEFAULT_OFFLINE_REMINDER.offlineDeleteSec;
     }
-    const channels = readPushChannels(src);
-    const primary = channels.find(entry => entry.enabled);
+    const rawChannel = (src.channel !== undefined && src.channel !== null)
+        ? String(src.channel).trim().toLowerCase()
+        : '';
+    const endpoint = (src.endpoint !== undefined && src.endpoint !== null)
+        ? String(src.endpoint).trim()
+        : DEFAULT_OFFLINE_REMINDER.endpoint;
+    const migratedChannel = rawChannel
+        || (PUSHOO_CHANNELS.has(String(endpoint || '').trim().toLowerCase())
+            ? String(endpoint || '').trim().toLowerCase()
+            : DEFAULT_OFFLINE_REMINDER.channel);
+    const channel = PUSHOO_CHANNELS.has(migratedChannel)
+        ? migratedChannel
+        : DEFAULT_OFFLINE_REMINDER.channel;
+    const token = (src.token !== undefined && src.token !== null)
+        ? String(src.token).trim()
+        : DEFAULT_OFFLINE_REMINDER.token;
+    const secret = (src.secret !== undefined && src.secret !== null)
+        ? String(src.secret).trim()
+        : DEFAULT_OFFLINE_REMINDER.secret;
     const title = (src.title !== undefined && src.title !== null)
         ? String(src.title).trim()
         : DEFAULT_OFFLINE_REMINDER.title;
     const msg = (src.msg !== undefined && src.msg !== null)
         ? String(src.msg).trim()
         : DEFAULT_OFFLINE_REMINDER.msg;
+    const rawReloginUrlMode = (src.reloginUrlMode !== undefined && src.reloginUrlMode !== null)
+        ? String(src.reloginUrlMode).trim().toLowerCase()
+        : DEFAULT_OFFLINE_REMINDER.reloginUrlMode;
+    const reloginUrlMode = ['none', 'qq_link', 'qr_link'].includes(rawReloginUrlMode)
+        ? rawReloginUrlMode
+        : DEFAULT_OFFLINE_REMINDER.reloginUrlMode;
+    const smtpHost = (src.smtpHost !== undefined && src.smtpHost !== null)
+        ? String(src.smtpHost).trim()
+        : DEFAULT_OFFLINE_REMINDER.smtpHost;
+    let smtpPort = Number.parseInt(src.smtpPort, 10);
+    if (!Number.isFinite(smtpPort) || smtpPort <= 0 || smtpPort > 65535) {
+        smtpPort = DEFAULT_OFFLINE_REMINDER.smtpPort;
+    }
+    const smtpUser = (src.smtpUser !== undefined && src.smtpUser !== null)
+        ? String(src.smtpUser).trim()
+        : DEFAULT_OFFLINE_REMINDER.smtpUser;
+    const smtpPass = (src.smtpPass !== undefined && src.smtpPass !== null)
+        ? String(src.smtpPass).trim()
+        : DEFAULT_OFFLINE_REMINDER.smtpPass;
+    const senderName = (src.senderName !== undefined && src.senderName !== null)
+        ? String(src.senderName).trim()
+        : DEFAULT_OFFLINE_REMINDER.senderName;
+    const recipientEmail = (src.recipientEmail !== undefined && src.recipientEmail !== null)
+        ? String(src.recipientEmail).trim()
+        : DEFAULT_OFFLINE_REMINDER.recipientEmail;
+    const emailContent = (src.emailContent !== undefined && src.emailContent !== null)
+        ? String(src.emailContent).trim()
+        : DEFAULT_OFFLINE_REMINDER.emailContent;
     return {
-        notificationTypes: normalizeNotificationTypes(src.notificationTypes),
-        channels,
-        channel: primary?.channel ?? DEFAULT_OFFLINE_REMINDER.channel,
-        endpoint: primary?.endpoint ?? '',
-        token: primary?.token ?? '',
-        secret: primary?.secret ?? '',
+        channel,
+        endpoint,
+        token,
+        secret,
         title,
         msg,
+        reloginUrlMode,
         offlineDeleteSec,
+        smtpHost,
+        smtpPort,
+        smtpUser,
+        smtpPass,
+        senderName,
+        recipientEmail,
+        emailContent,
     };
 }
 
@@ -76,6 +127,7 @@ function normalizeLoginSettings(input: unknown): LoginSettings {
         qqQrLogin: typeof src.qqQrLogin === 'boolean' ? src.qqQrLogin : DEFAULT_LOGIN_SETTINGS.qqQrLogin,
         napCatEndpoint: typeof src.napCatEndpoint === 'string' ? src.napCatEndpoint.trim() : DEFAULT_LOGIN_SETTINGS.napCatEndpoint,
         napCatSignature: typeof src.napCatSignature === 'string' ? src.napCatSignature.trim() : DEFAULT_LOGIN_SETTINGS.napCatSignature,
+        wxKickoutRelogin: normalizeWxKickoutRelogin(src.wxKickoutRelogin),
     };
 }
 
@@ -84,7 +136,15 @@ function getLoginSettings(): LoginSettings {
 }
 
 function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSettings {
-    const next = normalizeLoginSettings({ ...getLoginSettings(), ...(cfg || {}) });
+    const current = getLoginSettings();
+    const merged: Record<string, any> = { ...current };
+    for (const [key, value] of Object.entries(cfg || {})) {
+        if (value !== undefined) merged[key] = value;
+    }
+    if (cfg?.wxKickoutRelogin && typeof cfg.wxKickoutRelogin === 'object') {
+        merged.wxKickoutRelogin = { ...current.wxKickoutRelogin, ...cfg.wxKickoutRelogin };
+    }
+    const next = normalizeLoginSettings(merged);
     if (next.qqQrLogin && (!next.napCatEndpoint || !next.napCatSignature)) {
         throw new Error('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名');
     }
@@ -92,36 +152,9 @@ function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSetting
     return getLoginSettings();
 }
 
-function setOfflineReminder(cfg: Partial<Omit<OfflineReminder, 'notificationTypes'>> & {
-    notificationTypes?: Partial<OfflineReminder['notificationTypes']>;
-    enabled?: boolean;
-} = {}): OfflineReminder {
-    const current = getOfflineReminder();
-    let channels = cfg.channels ?? current.channels;
-    if (!cfg.channels && cfg.enabled !== undefined) {
-        const selected = singlePushChannel(current, cfg);
-        const byName = new Map(current.channels.map(entry => [entry.channel, entry]));
-        if (selected.endpoint || selected.token || selected.secret) byName.set(selected.channel, selected);
-        else byName.delete(selected.channel);
-        channels = [...byName.values()];
-    } else if (!cfg.channels && ['channel', 'endpoint', 'token', 'secret'].some(key => Object.hasOwn(cfg, key))) {
-        const selected = singlePushChannel(current, cfg);
-        // 单渠道表单只替换原先选中的渠道，保留 App 另行启用的渠道。
-        const configured = isPushChannelConfigured(selected);
-        const changed = selected.channel !== current.channel || selected.endpoint !== current.endpoint
-            || selected.token !== current.token || selected.secret !== current.secret;
-        if (changed) {
-            channels = current.channels.filter(entry => entry.channel !== selected.channel);
-            if (selected.channel !== current.channel && configured) {
-                channels = channels.map(entry => entry.channel === current.channel ? { ...entry, enabled: false } : entry);
-            }
-            if (configured) channels.unshift(selected);
-        }
-    }
-    const next = normalizeOfflineReminder({
-        ...current, ...cfg, channels,
-        notificationTypes: { ...current.notificationTypes, ...cfg.notificationTypes },
-    });
+function setOfflineReminder(cfg: Partial<OfflineReminder> | undefined): OfflineReminder {
+    const current = normalizeOfflineReminder(globalConfig.offlineReminder);
+    const next = normalizeOfflineReminder({ ...current, ...(cfg || {}) });
     saveGlobalConfig({ offlineReminder: next });
     return getOfflineReminder();
 }
@@ -148,9 +181,16 @@ function setSystemConfig(config: Partial<SystemConfig> | undefined): SystemConfi
     };
     const topVersion = String(config.clientVersion || '').trim();
     const deviceVersion = String(config.deviceInfo?.clientVersion || '').trim();
-    const requestedVersion = deviceVersion || topVersion || current?.clientVersion;
+    const currentVersion = String(current?.clientVersion || DEFAULT_DEVICE_INFO.clientVersion).trim();
+    // 旧版前端会同时提交顶层 clientVersion 和整份 deviceInfo（其中带的
+    // clientVersion 是加载时的旧值）。优先采用相对当前值发生变化的那个，
+    // 编辑客户端版本时才能落盘，而不是被旧设备快照覆盖回旧版本。
+    const requestedVersion = topVersion && topVersion !== currentVersion
+        ? topVersion
+        : deviceVersion && deviceVersion !== currentVersion
+            ? deviceVersion
+            : topVersion || deviceVersion || current?.clientVersion;
     const clientVersion = requestedVersion || DEFAULT_DEVICE_INFO.clientVersion;
-    const currentVersion = String(globalConfig.systemConfig?.clientVersion || DEFAULT_DEVICE_INFO.clientVersion).trim();
     const currentUpdatedAt = Number(globalConfig.systemConfig?.clientVersionUpdatedAt);
     const clientVersionUpdatedAt = resolveClientVersionUpdatedAt(
         clientVersion,
