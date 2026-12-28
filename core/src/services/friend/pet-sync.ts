@@ -186,7 +186,7 @@ async function probeFriendDog(gid: number, name: string): Promise<ProbeOutcome> 
         // 网关没余力或连接已断：这不是这位好友的问题，整轮让路，不逐个刷超时日志
         if (isGatewayYieldError(e) || String(e.message).includes('stage=pending')) return 'yield';
         // 复用已有的封禁加黑、失效好友清理逻辑
-        const handled = visitStrategyRef().handleFriendAccessError(gid, name, e, entered);
+        const handled = visitStrategyRef().handleFriendEnterError(gid, name, e);
         if (!handled.handled) {
             logWarn('好友', `同步宠物时进入 ${name} 农场失败: ${e.message}`, {
                 module: 'friend', event: '好友宠物同步', result: 'error', friendName: name, friendGid: gid,
@@ -256,8 +256,8 @@ async function runFriendPetSyncRound(): Promise<FriendPetSyncResult> {
         }
         if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
         // 这里只需要 GID 和名称，复用农场巡查的名单，不为宠物同步重读几百位好友详情。
-        let roster = visitStrategyRef().getFreshConfirmedFriends();
-        if (!roster) {
+        let friends: any[] = visitStrategyRef().getFriendsListCacheOnly();
+        if (!friends.length) {
             const reply: any = await runExclusiveAutomationTask('friend_pet_list', () => {
                 if (generation !== syncGeneration || schedulerRef().isFriendCheckRunning()) return null;
                 return getAllFriends(false, 'low');
@@ -265,15 +265,14 @@ async function runFriendPetSyncRound(): Promise<FriendPetSyncResult> {
             if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
             if (!reply) return { outcome: 'deferred', reason: 'friend_task_busy' };
             visitStrategyRef().cacheFriendsListFromReply(reply);
-            roster = { friends: extractReplyFriends(reply), partial: !!reply.partial };
+            friends = extractReplyFriends(reply);
         }
         const accountId: string = process.env.FARM_ACCOUNT_ID || '';
         const blacklist: Set<number> = new Set(getFriendBlacklist(accountId));
         const invalid: Set<number> = getInvalidKnownFriendGidSet();
-        const pending = collectPendingFriends(roster.friends, myGid, blacklist, invalid);
+        const pending = collectPendingFriends(friends, myGid, blacklist, invalid);
 
         if (pending.length === 0) {
-            if (roster.partial) return { outcome: 'deferred', reason: 'partial_list', checked: 0 };
             markFullSyncDone();
             return { outcome: 'fresh', reason: 'all_known', checked: 0 };
         }
@@ -351,7 +350,6 @@ async function runFriendPetSyncRound(): Promise<FriendPetSyncResult> {
 
         // 只有真正跑完才标记当日完成，否则下一次定时检查继续补剩下的
         if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
-        if (!deferReason && roster.partial) deferReason = 'partial_list';
         if (!deferReason) markFullSyncDone();
 
         const stats: any = getFriendPetCacheStats();

@@ -449,6 +449,22 @@ function getStealDelaySeconds(accountId?: unknown): number {
     return Math.max(0, Math.min(300, Number(getAccountConfigSnapshot(accountId).stealDelaySeconds) || 0));
 }
 
+function getStealBlacklist(accountId?: unknown): number[] {
+    return [...(getAccountConfigSnapshot(accountId).stealBlacklist || [])];
+}
+
+function setStealBlacklist(accountId: unknown, list: unknown[]): number[] {
+    const current = getAccountConfigSnapshot(accountId);
+    const next = normalizeAccountConfig(current, sharedState.accountFallbackConfig);
+    next.stealBlacklist = normalizeKnownFriendGids(Array.isArray(list) ? list : [], []);
+    setAccountConfigSnapshot(accountId, next);
+    return [...next.stealBlacklist];
+}
+
+function getStealMatureDelayMinutes(accountId?: unknown): number {
+    return Math.max(0, Math.min(1440, Number(getAccountConfigSnapshot(accountId).stealMatureDelayMinutes) || 0));
+}
+
 function getPlantOrderRandom(accountId?: unknown): boolean {
     return !!getAccountConfigSnapshot(accountId).plantOrderRandom;
 }
@@ -544,6 +560,9 @@ module.exports = {
     setRanchFriendBlacklist,
     addRanchFriendToBlacklist,
     getStealDelaySeconds,
+    getStealBlacklist,
+    setStealBlacklist,
+    getStealMatureDelayMinutes,
     getPlantOrderRandom,
     getPlantDelaySeconds,
     getFertilizerBuyOrganicCount,
