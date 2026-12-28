@@ -8,6 +8,7 @@ const DIST = path.join(ROOT, 'dist');
 const SRC = path.join(ROOT, 'src');
 const activityCenter = require(path.join(DIST, 'services/activity-center'));
 const collections = require(path.join(DIST, 'services/collections'));
+const gameConfig = require(path.join(DIST, 'config/gameConfig'));
 const workerApiSrc = fs.readFileSync(path.join(DIST, 'core/worker-api.js'), 'utf8');
 const dpSrc = fs.readFileSync(path.join(SRC, 'runtime/data-provider.ts'), 'utf8');
 
@@ -73,4 +74,19 @@ test('控制器对 provider 的方法调用全部已实现', () => {
     walk(path.join(SRC, 'controllers/admin'));
     assert.ok(methods.size > 150, `预期 150 个以上 provider 方法，实际 ${methods.size}`);
     assert.deepEqual(missing, []);
+});
+
+test('物品配置中的全部种子图标均能在本地资源中找到', () => {
+    const items = JSON.parse(fs.readFileSync(path.join(SRC, 'gameConfig/ItemInfo.json'), 'utf8'));
+    const seeds = items.filter(item => Number(item.type) === 5);
+    assert.ok(seeds.length > 200, `预期 200 种以上种子，实际 ${seeds.length}`);
+    const missing = seeds.filter(item => {
+        const image = gameConfig.getItemImageById(item.id);
+        if (!image) return true;
+        const rel = image.replace(/^\/game-config\//, '');
+        return !fs.existsSync(path.join(SRC, 'gameConfig', rel));
+    });
+    assert.deepEqual(missing.map(item => `${item.id}:${item.name}`), []);
+    assert.match(gameConfig.getItemImageById(20017), /\/20017\.png$/);
+    assert.match(gameConfig.getItemImageById(40017), /\/40017\.png$/);
 });
