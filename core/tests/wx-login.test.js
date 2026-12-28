@@ -114,13 +114,18 @@ test('createQrSession 注入设备 Cookie、state 为浮点串、带官方 UA/Re
         assert.equal(qr.toString(), 'QR-IMAGE');
         assert.match(session.state, /^\d+\.\d{14}$/, 'state 必须是官方浮点串');
         const page = calls[0];
-        assert.equal(new URL(page.url).pathname, '/connect/qrconnect');
+        const pageUrl = new URL(page.url);
+        assert.equal(pageUrl.pathname, '/connect/qrconnect');
+        assert.match(pageUrl.searchParams.get('href') || '', /^data:text\/css;base64,/, '必须带官方内嵌样式参数 href');
         assert.equal(page.headers.get('referer'), 'https://pcnew.syzs.qq.com/');
         assert.match(page.headers.get('user-agent'), /SYZSAppClient/);
+        assert.equal(page.headers.get('sec-fetch-user'), '?1', '必须带官方 iframe 导航请求头');
+        assert.equal(page.headers.get('sec-fetch-dest'), 'iframe');
         const cookie = page.headers.get('cookie') || '';
         assert.match(cookie, /guid=579a8196/, '必须注入 guid 设备身份');
         assert.match(cookie, /qimei36=4bf7d0a9/, '必须注入 qimei36 设备身份');
         assert.match(cookie, /yybClient-id=09991659/, '必须注入客户端标识');
+        assert.match(cookie, /appid=wxef99873dbfab493c/, '必须注入官方 appid Cookie');
         // 二维码图片请求也带官方 UA。
         assert.match(calls[1].headers.get('user-agent'), /SYZSAppClient/);
     } finally {

@@ -32,6 +32,8 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const QR_REFERER = 'https://pcnew.syzs.qq.com/';
 const AUTH_REFERER = 'https://open.weixin.qq.com/';
 const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7';
+/** 官方手游助手扫码页注入的深色二维码样式（抓包原样，网关会校验请求形态）。 */
+const QR_HREF = 'data:text/css;base64,CmJvZHkge2JhY2tncm91bmQtY29sb3I6ICMxYTFhMWE7fQouaW1wb3dlckJveCB7YmFja2dyb3VuZC1jb2xvcjogIzFhMWExYTt9Ci5pbXBvd2VyQm94IC5xcmNvZGUge3dpZHRoOiAxNjBweDttYXJnaW4tdG9wOjI1cHg7fQouaW1wb3dlckJveCAudGl0bGUge3dpc3BsYXk6IG5vbmU7fQouaW1wb3dlckJveCAuaW5mbyB7d2lkdGg6IDIwNnB4O2NvbG9yOiByZ2JhKDI1NSwgMjU1LCAyNTUsIDAuNTUpO30KLnN0YXR1c19pY29uIHtkaXNwbGF5OiBub25lfQouaW1wb3dlckJveCAuc3RhdHVzIHt0ZXh0LWFsaWduOiBjZW50ZXI7Y29sb3I6IHJnYmEoMjU1LCAyNTUsIDI1NSwgMC41NSk7fQouanNfcXVpY2tfbG9naW4ge21hcmdpbi10b3A6IDIwcHh9Ci5qc19xdWlja19sb2dpbl9uaWNrbmFtZS5xbG9naW5fdXNlcl9uaWNrbmFtZSB7Y29sb3I6IHJnYmEoMjU1LCAyNTUsIDI1NSwgMC45KTt9Cg==';
 const LOGIN_BUFFER_ACCESS_KEY = 'wgrdg373hy26ww2';
 const DEFAULT_EXPIRES_IN_SECONDS = 30 * 86400;
 
@@ -299,6 +301,8 @@ export class WxLoginService {
         // open.weixin.qq.com 与 yybadaccess.3g.qq.com 同属 *.qq.com，后续请求会自动带上。
         // 缺这套身份时同一 code 会被 syzs_oauth 网关判 403 -107 RC_NO_AUTH_ERR。
         seedDeviceCookies(jar, getGameassistDeviceCookies());
+        // 官方客户端扫码页携带的 appid Cookie（抓包确认），补齐以免请求形态偏离。
+        jar.set('qq.com', 'appid', OAUTH_APP_ID, 'qq.com');
         // 网关要求 state 为官方形状的浮点数字串（官方 JS：100 * Math.random() 后 toFixed）。
         // 纯整数 state 已被网关拒绝，必须保留小数位。
         const state = (Math.random() * 100).toFixed(14);
@@ -312,12 +316,22 @@ export class WxLoginService {
             fast_login: '1',
             self_redirect: 'true',
             style: 'black',
+            href: QR_HREF,
         });
         const page = await request(`${QR_CONNECT_URL}?${params}`, jar, {
             headers: {
+                'sec-ch-ua': '"Not(A:Brand";v="8", "Chromium";v="144"',
+                'sec-ch-ua-mobile': '?0',
+                'sec-ch-ua-platform': '"Windows"',
+                'Upgrade-Insecure-Requests': '1',
                 'User-Agent': USER_AGENT,
-                'Referer': QR_REFERER,
                 'Accept': BROWSER_ACCEPT,
+                'Sec-Fetch-Site': 'same-site',
+                'Sec-Fetch-Mode': 'navigate',
+                'Sec-Fetch-User': '?1',
+                'Sec-Fetch-Dest': 'iframe',
+                'Referer': QR_REFERER,
+                'Accept-Language': 'en-US,en;q=0.9',
             },
         });
         if (page.status < 200 || page.status >= 300) throw new Error(`Unable to create WeChat QR session (HTTP ${page.status})`);
@@ -385,10 +399,12 @@ export class WxLoginService {
                 bizCode = String(parsed?.code ?? parsed?.errcode ?? '');
             }
             catch { /* 非 JSON 响应体不做解析 */ }
-            // -107 = RC_NO_AUTH_ERR（设备身份校验失败）：真实设备身份 Cookie 缺失或已失效。
+            // -107 = RC_NO_AUTH_ERR（设备身份校验失败）；-105 = 手游助手账号登录风险拦截。
             const hint = bizCode === '-107' || /RC_NO_AUTH_ERR/.test(preview)
                 ? '：设备身份校验失败（-107），请重新抓包并导入本机真实设备身份 Cookie（tools/wx-import-identity.cjs）'
-                : '';
+                : bizCode === '-105'
+                    ? '：手游助手账号登录风险（-105），需更换设备身份或改用其他扫码渠道'
+                    : '';
             throw new Error(`WeChat authorization callback failed (HTTP ${callback.status}${bizCode ? `, bizCode=${bizCode}` : ''})${hint}`);
         }
         const text = callback.body.toString('utf8');
