@@ -36,3 +36,11 @@ test('更新请求先写临时文件再改名，避免宿主机读到半份 JSON
     assert.match(routes, /const tmp = `\$\{file\}\.tmp`/);
     assert.match(routes, /fs\.renameSync\(tmp, file\)/);
 });
+
+test('管理端静态目录跟随 active-web 指针，且保留多用户关闭钩子', () => {
+    assert.match(adminIndex, /getWebRootInfo\(\)/, '静态服务必须读取 active-web 指针，不能写死 web/dist');
+    assert.match(adminIndex, /app\.use\(serveDynamicWeb\)/, '缺少动态目录静态中间件');
+    assert.match(adminIndex, /sendDynamicIndex\(res, 404\)/, 'SPA fallback 必须走动态目录');
+    assert.match(adminIndex, /startAdminServer, stopAdminServer/, 'client.ts 依赖 stopAdminServer 优雅关闭');
+    assert.match(adminIndex, /x-user-token, Authorization/, 'CORS 允许头丢失会破坏多用户鉴权');
+});
