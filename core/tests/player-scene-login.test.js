@@ -148,3 +148,43 @@ test('explicit historical QQ and WeChat clients retain single-stage login', asyn
         }
     } finally { Object.assign(CONFIG, saved); }
 });
+
+test('restaurant scene 3 login reads restaurant_scene_ext_data', async () => {
+    await loadProto();
+    const file = path.resolve(__dirname, '../dist/utils/network.js');
+    const realRequire = createRequire(file);
+    const overrides = {
+        ws: { OPEN: 1 },
+        '../services/scheduler': { createScheduler: () => ({ clear() {}, clearAll() {} }) },
+        '../services/ace': { startAceRuntime() {} },
+        '../services/status': { updateStatusFromLogin() {} },
+        './crypto-wasm': { bindUser: async () => {}, getEncryptedInitInfo: () => '' },
+        './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {}, getServerTimeSec: () => 0, formatDateKeyInTimeZone: () => '1970-01-01' },
+    };
+    const sandbox = { require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {}, Buffer, console: { warn() {} }, process };
+    vm.runInNewContext(`${fs.readFileSync(file, 'utf8')}
+        module.exports.run = async (replyBody) => {
+            sendMsgAsync = async (_service, _method, body) => {
+                module.exports.lastSceneId = types.PlayerSceneLoginRequest.decode(body).global_scene_id;
+                return { body: replyBody };
+            };
+            return loginGameScene(3);
+        };
+    `, sandbox, { filename: file });
+    const api = sandbox.module.exports;
+    const reply = types.PlayerSceneLoginReply.encode({
+        global_scene_id: 3,
+        restaurant_scene_ext_data: Buffer.from([8, 1]),
+    }).finish();
+    const scene = await api.run(reply);
+    assert.equal(api.lastSceneId, 3);
+    assert.equal(scene.global_scene_id, 3);
+    assert.equal(api.getUserState().globalSceneId, 3, '餐厅场景登录后当前场景应切到 3');
+    const broken = types.PlayerSceneLoginReply.encode({
+        global_scene_id: 3,
+        farm_scene_ext_data: Buffer.from([8, 1]),
+    }).finish();
+    await assert.rejects(() => api.run(broken), /游戏场景登录回包不完整/, '场景 3 不得用农场扩展数据充数');
+    const worker = fs.readFileSync(path.resolve(__dirname, '../src/session/gateway-worker.ts'), 'utf8');
+    assert.match(worker, /requested === 3 \? decoded\.restaurant_scene_ext_data/, 'gateway-worker 也需按场景 3 读取餐厅扩展数据');
+});
