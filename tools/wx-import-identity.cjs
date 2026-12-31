@@ -110,6 +110,7 @@ function collectFromHar(file, found) {
         if (isAppstore) {
             const clientId = cookies.get('yybclient-id');
             if (clientId) found.appstoreClientId = clientId;
+            if (!found.cookies) found.cookies = Object.fromEntries(cookies);
         }
         if (isGameassist) {
             const clientId = cookies.get('yybclient-id');
@@ -118,6 +119,8 @@ function collectFromHar(file, found) {
             if (nutty) found.nuttyUuid = nutty;
             const pvid = cookies.get('pgv_pvid');
             if (pvid) found.pgvPvid = pvid;
+            // 手游助手为默认渠道，其完整 Cookie 优先原样保存回放。
+            found.cookies = Object.fromEntries(cookies);
         }
     }
 }
@@ -144,7 +147,7 @@ function main() {
             ? path.resolve(process.env.WX_DEVICE_IDENTITY_FILE)
             : getDataFile('wx-device-identity.json');
 
-    const found = { shared: {}, appstoreClientId: '', gameassistClientId: '', nuttyUuid: '', pgvPvid: '' };
+    const found = { shared: {}, appstoreClientId: '', gameassistClientId: '', nuttyUuid: '', pgvPvid: '', cookies: null };
     for (const file of hars) collectFromHar(file, found);
 
     // 以现有身份为底（保留本次 HAR 未覆盖的字段），否则用随机身份兜底后覆盖。
@@ -168,6 +171,7 @@ function main() {
         gameassistClientId: found.gameassistClientId || base.gameassistClientId || '',
         nuttyUuid: found.nuttyUuid || base.nuttyUuid || '',
         pgvPvid: found.pgvPvid || base.pgvPvid || '',
+        cookies: found.cookies || base.cookies || {},
     };
 
     const missing = [];

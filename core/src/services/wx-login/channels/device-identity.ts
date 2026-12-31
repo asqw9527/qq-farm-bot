@@ -178,8 +178,10 @@ export function getDeviceIdentity(): DeviceIdentity {
     try {
         if (fs.existsSync(file)) {
             const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-            if (isValidIdentity(parsed)) identity = parsed;
-            else {
+            if (isValidIdentity(parsed)) {
+                identity = parsed;
+                legacy = readRawCookies(file);
+            } else {
                 legacy = readLegacyCookies(file);
                 if (legacy) identity = identityFromLegacyCookies(legacy);
             }
@@ -205,6 +207,28 @@ export function getDeviceIdentity(): DeviceIdentity {
     cachedIdentity = identity;
     cachedLegacyCookies = legacy;
     return identity;
+}
+
+/**
+ * 读取结构化身份文件里附带的抓包原始 Cookie 字典（由微信身份导入工具写入）。
+ * 结构化 9 字段只覆盖设备指纹，原始 Cookie 还包含 androws_version / channel /
+ * wx_sdk_version / _qpsvr_localtk / qlogin_uid 等回调校验字段，需原样回放。
+ */
+function readRawCookies(file: string): Record<string, string> | null {
+    try {
+        if (!fs.existsSync(file)) return null;
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!parsed || typeof parsed !== 'object' || !parsed.cookies || typeof parsed.cookies !== 'object' || Array.isArray(parsed.cookies)) {
+            return null;
+        }
+        const cookies: Record<string, string> = {};
+        for (const [name, value] of Object.entries(parsed.cookies)) {
+            if (typeof value === 'string') cookies[String(name)] = value;
+        }
+        return Object.keys(cookies).length ? cookies : null;
+    } catch {
+        return null;
+    }
 }
 
 /** 清空进程内缓存：测试或替换身份文件后重新加载。 */
@@ -258,17 +282,23 @@ export function getGameassistDeviceCookies(): Record<string, string> {
         'yybClient-id': identity.gameassistClientId,
         guid: identity.guid,
         qimei36: identity.qimei36,
+        _qimei_uuid42: identity.qimeiUuid42,
+        _qimei_fingerprint: identity.qimeiFingerprint,
+        _qimei_q36: '',
+        _qimei_h38: identity.qimeiH38,
         nutty_uuid: identity.nuttyUuid,
         pgv_pvid: identity.pgvPvid,
+        _qpsvr_localtk: '',
+        qlogin_uid: '',
         appid: 'wxef99873dbfab493c',
         syzs_prefix: '',
         login_from: 'platform_login',
         login_method: 'fast_login',
         pkgname: '',
         from_channel: '',
-        channel: '700207455',
-        wx_sdk_version: '1.0.0.0',
-        androws_version: '6.10.7110.578',
+        channel: '1000282146',
+        wx_sdk_version: '6.10.5310.365',
+        androws_version: '6.10.7710.597',
         logintype: '',
         openid: '',
         refreshtoken: '',

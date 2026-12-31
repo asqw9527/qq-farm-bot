@@ -355,3 +355,33 @@ test('service：应用宝扫码会话注入设备 Cookie（state=设备 guid）�
         globalThis.fetch = originalFetch;
     }
 });
+
+test('导入的抓包原始 Cookie 在结构化身份文件中原样回放', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wx-raw-')), 'identity.json');
+    const identity = getDeviceIdentity();
+    const rawCookies = {
+        androws_version: '6.10.7710.597',
+        channel: '1000282146',
+        wx_sdk_version: '6.10.5310.365',
+        _qpsvr_localtk: '0.11036509736501776',
+        qlogin_uid: '6353394ee9ada7a62af5a1231a093e5b',
+        guid: identity.guid,
+    };
+    fs.writeFileSync(file, JSON.stringify({ ...identity, cookies: rawCookies }, null, 2));
+    const previous = process.env.WX_DEVICE_IDENTITY_FILE;
+    try {
+        process.env.WX_DEVICE_IDENTITY_FILE = file;
+        resetDeviceIdentityCache();
+        const cookies = getGameassistDeviceCookies();
+        assert.equal(cookies.androws_version, '6.10.7710.597', '回调需回放抓包客户端版本，不能回落到旧默认值');
+        assert.equal(cookies.channel, '1000282146');
+        assert.equal(cookies.wx_sdk_version, '6.10.5310.365');
+        assert.equal(cookies._qpsvr_localtk, rawCookies._qpsvr_localtk);
+        assert.equal(cookies.qlogin_uid, rawCookies.qlogin_uid);
+    }
+    finally {
+        if (previous === undefined) delete process.env.WX_DEVICE_IDENTITY_FILE;
+        else process.env.WX_DEVICE_IDENTITY_FILE = previous;
+        resetDeviceIdentityCache();
+    }
+});
