@@ -17,6 +17,10 @@ export interface ProbeOutcome<T> {
     status: number;
     value?: T;
     attempt?: string;
+    /** 最后一次失败响应的业务码（如 -107 设备身份校验失败），供上层转成可操作提示。 */
+    bizCode?: number | null;
+    /** 最后一次失败响应的脱敏片段，仅用于服务端日志定位。 */
+    body?: string;
 }
 
 /**
@@ -35,6 +39,8 @@ export async function probeCallback<T>(
     baseJar: CookieJar | null = null,
 ): Promise<ProbeOutcome<T>> {
     let failureStatus = 0;
+    let failureBizCode: number | null = null;
+    let failureBody = '';
     for (const attempt of attempts) {
         // 每次尝试都从会话身份（.qq.com 设备 Cookie）出发；缺这套 Cookie 网关会直接 -107。
         const jar = baseJar ? baseJar.clone() : new CookieJar();
@@ -76,6 +82,8 @@ export async function probeCallback<T>(
         });
         if (value !== null) return { ok: true, status: res.status, value, attempt: attempt.name };
         if (!failureStatus) failureStatus = res.status;
+        if (bizCode !== null) failureBizCode = bizCode;
+        failureBody = text.slice(0, 180).replace(/\s+/g, ' ');
     }
-    return { ok: false, status: failureStatus };
+    return { ok: false, status: failureStatus, bizCode: failureBizCode, body: failureBody };
 }

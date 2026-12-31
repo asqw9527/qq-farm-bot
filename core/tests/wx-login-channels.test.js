@@ -169,6 +169,12 @@ test('guid 注册与 state 校验失败转成可操作的中文提示', () => {
     assert.match(describeChannelError(channel, badState), /状态校验失败，请重新打开二维码/);
 });
 
+test('授权回调 403 携带 -107 业务码时给出设备身份导入指引', () => {
+    const channel = getChannel('gameassist');
+    const err = new ChannelExchangeError('gameassist', 'oauth_callback', 'HTTP 403', -107);
+    assert.match(describeChannelError(channel, err), /设备身份未通过校验（-107）/);
+});
+
 test('WebSocket 帧编码与 URL 解析', () => {
     const frame = encodeClientFrame(0x9, Buffer.from('{"guid":"ab"}'));
     assert.equal(frame[0], 0x89);
