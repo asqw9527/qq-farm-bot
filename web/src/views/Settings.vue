@@ -8,6 +8,7 @@ import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api, { getApiErrorMessage } from '@/api'
+import AccountFeatureSettings from '@/components/settings/AccountFeatureSettings.vue'
 import AccountModal from '@/components/AccountModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import PageTabs from '@/components/PageTabs.vue'
@@ -47,11 +48,11 @@ const statusStore = useStatusStore()
 const appUpdateStore = useAppUpdateStore()
 const toast = useToastStore()
 
-type SettingsTab = 'account' | 'strategy' | 'automation' | 'system'
+type SettingsTab = 'account' | 'account-config' | 'strategy' | 'automation' | 'system'
 const storedTab = localStorage.getItem('settings-active-tab')
-const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'system']
-// 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号与系统。
-const ranchTabKeys: SettingsTab[] = ['account', 'system']
+const settingsTabKeys: SettingsTab[] = ['account', 'account-config', 'strategy', 'automation', 'system']
+// 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号、账号功能设置与系统。
+const ranchTabKeys: SettingsTab[] = ['account', 'account-config', 'system']
 // 系统设置对所有角色可见：管理员看到全部设置，普通用户仅能修改自己的账号密码。
 const isAdmin = computed(() => userStore.isAdmin)
 const allowedTabKeys = computed<SettingsTab[]>(() => {
@@ -94,6 +95,7 @@ watch(() => route.query.tab, (value) => {
 
 const tabs = [
   { key: 'account', label: '账号管理', icon: 'i-carbon-user-profile' },
+  { key: 'account-config', label: '账号设置', icon: 'i-carbon-settings-adjust' },
   { key: 'strategy', label: '策略设置', icon: 'i-carbon-settings-adjust' },
   { key: 'automation', label: '自动控制', icon: 'i-carbon-settings-adjust' },
   { key: 'system', label: '系统设置', icon: 'i-carbon-settings' },
@@ -824,6 +826,51 @@ async function loadStrategyData(accountId = currentAccountId.value) {
   syncLocalOfflineSettings(true)
   if (isAccountConnected(accountId))
     await fetchSeedOptions(accountId)
+}
+
+const accountConfigSaving = ref(false)
+
+async function saveAccountConfigSettings(_module?: string, quiet = false) {
+  const accountId = currentAccountId.value
+  if (!accountId || accountConfigSaving.value)
+    return
+  accountConfigSaving.value = true
+  try {
+    const automation = Object.fromEntries(
+      Object.entries(localAutomationSettings.value.automation)
+        .filter(([key]) => key.startsWith('ranch_') === inRanch.value),
+    )
+    const payload: any = {
+      ...JSON.parse(JSON.stringify(localStrategySettings.value)),
+      ...(inRanch.value
+        ? { automation }
+        : { ...JSON.parse(JSON.stringify(localAutomationSettings.value)), automation }),
+    }
+    if (!inRanch.value)
+      payload.automation.fertilizer_land_types = normalizeFertilizerLandTypes(payload.automation.fertilizer_land_types)
+    const res = await settingStore.saveSettings(accountId, payload)
+    if (accountId !== currentAccountId.value)
+      return
+    if (res.ok) {
+      syncLocalStrategySettings()
+      syncLocalAutomationSettings()
+      if (!quiet)
+        showAlert('账号设置已保存', 'primary')
+    }
+    else {
+      const message = res.unconfirmed && res.saved
+        ? `账号设置已保存，但运行进程尚未确认应用：${res.error || '请稍后重试或重启账号'}`
+        : `保存失败: ${res.error}`
+      showAlert(message, res.unconfirmed && res.saved ? 'primary' : 'danger')
+    }
+  }
+  catch (error: any) {
+    showAlert(error?.response?.data?.error || error?.message || '账号设置保存失败', 'danger')
+  }
+  finally {
+    if (accountId === currentAccountId.value)
+      accountConfigSaving.value = false
+  }
 }
 
 async function saveStrategySettings() {
@@ -1913,6 +1960,24 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 策略设置 -->
+        <!-- 账号功能设置：404 模块卡片入口，包含餐厅策略配置 -->
+        <div v-else-if="activeTab === 'account-config'" class="space-y-4">
+          <AccountFeatureSettings
+            v-model:strategy="localStrategySettings"
+            v-model:automation="localAutomationSettings"
+            :current-account-name="currentAccountName"
+            :current-account-id="currentAccountId"
+            :loading="settingsLoading"
+            :saving="accountConfigSaving"
+            :planting-strategy-options="plantingStrategyOptions"
+            :bag-fallback-strategy-options="BAG_FALLBACK_STRATEGY_OPTIONS"
+            :strategy-preview-label="strategyPreviewLabel"
+            :fertilizer-land-type-options="fertilizerLandTypeOptions"
+            :fertilizer-options="fertilizerOptions"
+            @save="saveAccountConfigSettings"
+          />
+        </div>
+
         <div v-else-if="activeTab === 'strategy' && !inRanch" class="space-y-4">
           <div class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-lg text-gray-900 font-bold dark:text-gray-100">
