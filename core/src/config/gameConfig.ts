@@ -489,12 +489,16 @@ function loadConfigs(): void {
     }
 
     // 图片目录只在加载配置时扫描，避免列表请求为每个物品反复访问磁盘。
+    itemImageIds.clear();
+    iconImageIds.clear();
+    assetImageIds.clear();
     const overlayDir = getGameConfigOverlayDir();
     itemImageIds.clear();
     iconImageIds.clear();
     assetImageIds.clear();
     try {
         scanPngIds(path.join(configDir, 'seed_images_named', 'seed_images'), itemImageIds);
+        // 本地官方资源热同步覆盖层：覆盖层新增图标计入统计并优先命中。
         scanPngIds(path.join(overlayDir, 'seed_images_named', 'seed_images'), itemImageIds);
         for (const item of itemInfoMap.values()) {
             if (!itemImageIds.has(item.id)) continue;
@@ -1080,6 +1084,7 @@ function scanPngIds(dir: string, target: Set<number>): void {
     }
 }
 
+/** 本地配置覆盖统计：覆盖层与内置目录合并计入，供官方资源热同步校验。 */
 function getGameConfigStats() {
     const mutantImages = new Set<number>();
     scanPngIds(path.join(getResourcePath('gameConfig'), 'seed_images_named', 'mutant'), mutantImages);

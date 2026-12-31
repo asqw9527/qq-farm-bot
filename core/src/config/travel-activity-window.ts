@@ -18,14 +18,16 @@ const TRAVEL_AUTOMATION_SWITCHES = [
     'travel_auto_claim_letter',
     'travel_auto_claim_settle',
     'travel_auto_claim_pass',
+    'travel_auto_claim_initial',
+    'travel_auto_claim_card',
+    'travel_auto_invite',
+    'travel_auto_accept_invite',
     'travel_auto_start_trip',
     'travel_auto_buy_food',
     'travel_auto_buy_allow_gold',
     'travel_auto_buy_allow_coupon',
     'travel_auto_buy_allow_diamond',
     'travel_auto_guard_swap',
-    'travel_auto_claim_book_progress',
-    'travel_auto_activate_collection',
 ] as const;
 
 /** 活动结束后把该活动的持久化开关全部归一化为关闭，防止历史配置再次拉起定时任务。 */

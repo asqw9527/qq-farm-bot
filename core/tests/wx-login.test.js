@@ -51,40 +51,10 @@ function mockFetch(calls, responses) {
     };
 }
 
-test('confirm 走 syzs_oauth 回调，昵称取自回调凭据，不再查询 user_info', async () => {
-    const originalFetch = global.fetch;
-    const calls = [];
-    const responses = [
-        '{}', // 回调页
-        JSON.stringify({ code: 0, ext_info: { list_s: { login_buffer: { value: ['login-buffer'] } } } }), // loginBuffer
-    ];
-    global.fetch = mockFetch(calls, responses);
-    try {
-        const cookies = makeJar();
-        // 回调凭据来自响应/Jar：手工预置 openid + token 模拟回调写入。
-        cookies.set('yybadaccess.3g.qq.com', 'openid', 'openid-value');
-        cookies.set('yybadaccess.3g.qq.com', 'accesstoken', 'access-token-value');
-        cookies.set('yybadaccess.3g.qq.com', 'refreshtoken', 'refresh-token-value');
-        cookies.set('yybadaccess.3g.qq.com', 'nickname', 'wechat-nickname');
-        const session = { cookies, uuid: 'uuid', state: '12.34567890123456', oauthCode: 'oauth-code' };
-
-        const result = await new WxLoginService().confirm(session);
-
-        assert.deepEqual(calls.map((call) => new URL(call.url).pathname), [
-            '/syzslogin/syzs_oauth',
-            '/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth',
-        ]);
-        assert.equal(result.loginBuffer, 'login-buffer');
-        assert.equal(result.openid, 'openid-value');
-        assert.equal(session.nickname, 'wechat-nickname');
-        // 回调必须带官方 UA / Referer / sec-ch，否则网关判设备身份失败。
-        const callbackHeaders = calls[0].headers;
-        assert.match(callbackHeaders.get('user-agent'), /SYZSAppClient/);
-        assert.equal(callbackHeaders.get('referer'), 'https://open.weixin.qq.com/');
-        assert.equal(callbackHeaders.get('sec-fetch-site'), 'same-site');
-    } finally {
-        global.fetch = originalFetch;
-    }
+test('confirm 在渠道体系下要求先完成扫码授权', async () => {
+    // 404 渠道体系的 syzs_oauth 回调多探针与凭据解析由 wx-login-channels.test.js 覆盖。
+    const session = { channel: 'gameassist', jar: null, state: '', oauthCode: '' };
+    await assert.rejects(() => new WxLoginService().confirm(session), /Waiting for scan authorization/);
 });
 
 test('createQrSession 注入设备 Cookie、state 为浮点串、带官方 UA/Referer', async () => {

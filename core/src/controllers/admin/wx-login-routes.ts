@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 import type { Application, Request, Response } from 'express';
 import type { AdminContext } from './context';
-import { WxLoginService } from '../../services/wx-login/service';
+import { getWxCredentialSnapshot, WxLoginService } from '../../services/wx-login/service';
 import type { ScanStatus, WxLoginSession } from '../../services/wx-login/service';
+import { defaultChannel, isChannelAvailable, listChannels } from '../../services/wx-login/channels/registry';
 import { putWxLoginCredential } from '../../services/wx-login/credential-vault';
 
 export { };
@@ -21,7 +22,7 @@ function ownerOf(req: Request): string {
 }
 
 function destroy(task: Task): void { wxLogin.destroy(task.session); task.code = undefined; tasks.delete(task.id); }
-function publicTask(task: Task) { return { task_id: task.id, app_id: TARGET_APP_ID, status: task.status, expires_at: Math.floor((task.createdAt + TASK_TTL_MS) / 1000) }; }
+function publicTask(task: Task) { return { task_id: task.id, app_id: TARGET_APP_ID, channel_id: task.session.channel, status: task.status, expires_at: Math.floor((task.createdAt + TASK_TTL_MS) / 1000) }; }
 function findTask(req: Request, res: Response): Task | null {
     const task = tasks.get(String(req.params.taskId || ''));
     if (!task || Date.now() - task.createdAt > TASK_TTL_MS) { if (task) destroy(task); res.status(404).json({ ok: false, error: 'Login task not found or expired' }); return null; }
@@ -31,8 +32,8 @@ function findTask(req: Request, res: Response): Task | null {
     }
     return task;
 }
-async function createTask(owner: string): Promise<Task> {
-    const { session, qr } = await wxLogin.createQrSession();
+async function createTask(owner: string, channelId?: string): Promise<Task> {
+    const { session, qr } = await wxLogin.createQrSession(channelId);
     const task: Task = { id: crypto.randomBytes(32).toString('hex'), owner, createdAt: Date.now(), status: 'waiting', session, qr };
     tasks.set(task.id, task);
     return task;
@@ -54,7 +55,22 @@ async function consumeCode(task: Task): Promise<void> {
 function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
     app.use('/api/wx-login', createAuthRequired(ctx));
 
-    app.post('/api/wx-login/tasks', async (req, res) => { if (req.body?.app_id && req.body.app_id !== TARGET_APP_ID) return res.status(400).json({ ok: false, error: 'Unsupported app_id' }); try { const task = await createTask(ownerOf(req)); res.json({ ok: true, data: { ...publicTask(task), qr_url: `/api/wx-login/tasks/${task.id}/qr` } }); } catch (error: any) { res.status(502).json({ ok: false, error: error.message }); } });
+    app.get('/api/wx-login/channels', (_req, res) => {
+        res.json({ ok: true, data: { default_channel: defaultChannel(), channels: listChannels() } });
+    });
+    app.post('/api/wx-login/tasks', async (req, res) => {
+        if (req.body?.app_id && req.body.app_id !== TARGET_APP_ID) return res.status(400).json({ ok: false, error: 'Unsupported app_id' });
+        const channelId = typeof req.body?.channel_id === 'string' && req.body.channel_id.trim()
+            ? req.body.channel_id.trim()
+            : defaultChannel();
+        if (!isChannelAvailable(channelId)) return res.status(400).json({ ok: false, error: '该扫码渠道当前不可用，请改用手游助手、应用宝或雷电模拟器' });
+        try {
+            const task = await createTask(ownerOf(req), channelId);
+            res.json({ ok: true, data: { ...publicTask(task), qr_url: `/api/wx-login/tasks/${task.id}/qr` } });
+        } catch (error: any) {
+            res.status(502).json({ ok: false, error: error.message });
+        }
+    });
     app.get('/api/wx-login/tasks/:taskId/qr', (req, res) => { const task = findTask(req, res); if (task) res.type('jpeg').send(task.qr); });
     app.delete('/api/wx-login/tasks/:taskId', (req, res) => {
         const task = tasks.get(String(req.params.taskId || ''));
@@ -65,6 +81,6 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
     });
     app.get('/api/wx-login/tasks/:taskId/status', async (req, res) => { const task = findTask(req, res); if (!task) return; try { if (!task.pending) task.pending = poll(task).finally(() => { task.pending = undefined; }); await task.pending; const data = publicTask(task); if (task.status === 'cancelled' || task.status === 'expired') destroy(task); res.json({ ok: true, data }); } catch (error: any) { task.status = 'failed'; destroy(task); res.status(502).json({ ok: false, error: error.message }); } });
     app.post('/api/wx-login/tasks/:taskId/confirm', async (req, res) => { const task = findTask(req, res); if (!task) return; try { if (!task.pending) task.pending = confirm(task).finally(() => { task.pending = undefined; }); await task.pending; res.json({ ok: true, data: publicTask(task) }); } catch (error: any) { task.status = 'failed'; destroy(task); res.status(502).json({ ok: false, error: error.message }); } });
-    app.post('/api/wx-login/tasks/:taskId/code', async (req, res) => { const task = findTask(req, res); if (!task) return; try { if (!task.pending) task.pending = consumeCode(task).finally(() => { task.pending = undefined; }); await task.pending; const data = { openid: task.session.openid, app_id: TARGET_APP_ID, code: task.code, nickname: task.session.nickname || '', err_msg: 'login:ok' }; destroy(task); res.json({ ok: true, data }); } catch (error: any) { task.status = 'failed'; destroy(task); res.status(502).json({ ok: false, error: error.message }); } });
+    app.post('/api/wx-login/tasks/:taskId/code', async (req, res) => { const task = findTask(req, res); if (!task) return; try { if (!task.pending) task.pending = consumeCode(task).finally(() => { task.pending = undefined; }); await task.pending; const data = { openid: task.session.openid, app_id: TARGET_APP_ID, channel_id: task.session.channel, code: task.code, nickname: task.session.nickname || '', credential: getWxCredentialSnapshot(task.session), err_msg: 'login:ok' }; destroy(task); res.json({ ok: true, data }); } catch (error: any) { task.status = 'failed'; destroy(task); res.status(502).json({ ok: false, error: error.message }); } });
 }
 module.exports = { mountWxLoginRoutes };

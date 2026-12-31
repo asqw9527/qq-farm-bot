@@ -9,6 +9,7 @@ const {
     getPlantExp,
     getPlantById,
     getSeedImageBySeedId,
+    getPlantPhaseImage,
     getPlantGrowTime,
     getPlantGrowPhases,
     getItemById,
@@ -121,8 +122,27 @@ function getPlantCollectionMutations(plant: any, currentPhase: any): any[] {
 // 乌云必须以 interaction_uses / interaction_targets 的实时记录为准；field_40={8,1} 只是清理后仍保留的历史。
 const OWNER_CLEANABLE_INTERACTION_ITEM_IDS = new Set(['301101', '301102', '5006']);
 
-// 5005 青蛙是农场级事件，不绑定某一块土地；清理时通过 FarmingRequest.field 5 发送。
-const OWNER_CLEANABLE_FARM_SOCIAL_EVENT_ITEM_IDS = new Set(['5005']);
+// 烟花桶（6001/6002）与普通互动道具分开控制：自动点燃烟花与自动清理互动道具可独立开关。
+const FARM_FIREWORK_ITEM_IDS = new Set(['6001', '6002']);
+
+function isFarmFireworkItemId(itemId: any): boolean {
+    return FARM_FIREWORK_ITEM_IDS.has(normalizePositiveId(itemId));
+}
+
+// 农场级事件（青蛙、烟花桶、小兔子、发疯大葱等）不绑定某一块土地；
+// 它们出现在 AllLandsReply.social_events 里，清理时通过 FarmingRequest.field 5 发送。
+// 2026-12-05 抓包证实：小兔子 6011 同样走这条通道（social_events.item_id=6011，
+// 农场主点击后 FarmingRequest.social_event_item_ids=[6011]）。
+// 判定改为跟随物品表：type=23、可使用、且没有 interaction_type（地块级道具才有该字段）。
+function isOwnerCleanableFarmSocialItem(itemId: string): boolean {
+    const info = getItemById(Number(itemId));
+    if (!info) return false;
+    if (Number(info.type) !== 23 || Number(info.can_use) <= 0) return false;
+    const interactionType = String(info.interaction_type || '').trim();
+    if (interactionType) return false;
+    const text = `${String(info.desc || '')} ${String(info.effectDesc || '')}`;
+    return /放置|放出/.test(text);
+}
 
 const QIXI_DEW_ITEM_ID = '301103';
 const QIXI_MUTANT_CONFIG_ID = '13';
@@ -154,13 +174,23 @@ function getInteractionItemMetadata(itemId: string): { name: string; activityId:
     };
 }
 
-function getCleanableFarmSocialEventItemIds(eventsOrReply: any): number[] {
+function getCleanableFarmSocialEventItemIds(
+    eventsOrReply: any,
+    options: { includeFireworks?: boolean; onlyFireworks?: boolean } = {},
+): number[] {
     const events: any[] = Array.isArray(eventsOrReply)
         ? eventsOrReply
         : (Array.isArray(eventsOrReply?.social_events) ? eventsOrReply.social_events : []);
+    const onlyFireworks = options.onlyFireworks === true;
+    const includeFireworks = options.includeFireworks !== false;
     return [...new Set(events
         .map((event: any) => normalizePositiveId(event?.item_id))
-        .filter((itemId: string) => OWNER_CLEANABLE_FARM_SOCIAL_EVENT_ITEM_IDS.has(itemId))
+        .filter((itemId: string) => {
+            const isFirework = isFarmFireworkItemId(itemId);
+            if (onlyFireworks) return isFirework && isOwnerCleanableFarmSocialItem(itemId);
+            if (!includeFireworks && isFirework) return false;
+            return isOwnerCleanableFarmSocialItem(itemId);
+        })
         .map((itemId: string) => Number(itemId)))];
 }
 
@@ -178,7 +208,8 @@ function buildFarmSocialEventDetails(eventsOrReply: any): any[] {
             activityId: metadata.activityId,
             visitorGid: normalizePositiveId(event?.visitor_gid),
             occurredAt: int64String(event?.timestamp),
-            cleanable: OWNER_CLEANABLE_FARM_SOCIAL_EVENT_ITEM_IDS.has(itemId),
+            expiresAt: int64String(event?.expire_time),
+            cleanable: isOwnerCleanableFarmSocialItem(itemId),
         };
     }).filter(Boolean);
 }
@@ -399,6 +430,9 @@ function buildLandDetail(land: any, options: { friendMode?: boolean; landsMap?: 
         plantName,
         seedId,
         seedImage: seedId > 0 ? getSeedImageBySeedId(seedId) : '',
+        imagePhase: toNum(currentPhase.image_phase) || phaseVal,
+        plantImage: getPlantPhaseImage(displayPlantId, toNum(currentPhase.image_phase) || phaseVal)
+            || getPlantPhaseImage(plantId, toNum(currentPhase.image_phase) || phaseVal),
         phaseName: currentPhase.phaseName || PHASE_NAMES[phaseVal] || '',
         currentSeason,
         totalSeason,
@@ -830,11 +864,15 @@ function analyzeLands(lands: any[], debug?: boolean, ownGid?: number): {
             const plantId = toNum(plant.id);
             const plantNameFromConfig = getPlantName(plantId);
             const plantExp = getPlantExp(plantId);
+            // 预计单块产量（配置 fruit.count；2x2 地按 gameConfig 的 size 口径这里只给配置值，实际以收获回包 fruitGains 为准）
+            const plantConfig: any = getPlantById(plantId);
+            const fruitNum = Number(plantConfig?.fruit?.count) || 0;
             result.harvestableInfo.push({
                 landId: id,
                 plantId,
                 name: plantNameFromConfig || plantName,
                 exp: plantExp,
+                ...(fruitNum > 0 ? { fruitNum } : {}),
             });
             continue;
         }
@@ -1131,6 +1169,8 @@ module.exports = {
     getPlantInteractionEffects,
     hasOwnerCleanableInteraction,
     getCleanableFarmSocialEventItemIds,
+    isOwnerCleanableFarmSocialItem,
+    isFarmFireworkItemId,
     buildFarmSocialEventDetails,
     buildLandDetail,
     getOrganicFertilizerTargetsFromLands,

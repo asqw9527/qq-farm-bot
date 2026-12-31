@@ -1,5 +1,4 @@
-import type { OfflineReminderChannel } from '../types/config';
-import { isPushChannelConfigured, PUSHOO_CHANNELS } from '../config/push-channels';
+export {};
 /**
  * 推送接口封装（基于 pushoo）
  */
@@ -112,6 +111,22 @@ async function sendMeowMessage(payload: any): Promise<any> {
         };
     }
     return data;
+}
+
+// 各渠道成功码并不统一：bark 回 { code: 200, message: 'success' }，pushplus 回 { code: 200 }，
+// Server酱 回 { code: 0 }，钉钉回 { errcode: 0 }，MeoW 回 { status: 200 }。
+// 把这些统一视作成功，避免「通知已收到却提示失败」。
+const PUSH_SUCCESS_CODES = new Set(['', 'ok', '0', '200', 'success', 'true']);
+
+/** 判断推送渠道返回值是否表示成功。raw.error 存在即视为失败。 */
+function isPushResultSuccess(raw: any): boolean {
+    if (!raw || typeof raw !== 'object') return false;
+    if (raw.error) return false;
+    // 渠道若给了显式状态字段，以它为准，避免 status=500 之类被空 code 兜成成功
+    const status = String(raw.status ?? '').trim().toLowerCase();
+    if (status) return PUSH_SUCCESS_CODES.has(status);
+    const code = String(raw.code ?? raw.errcode ?? '').trim().toLowerCase();
+    return PUSH_SUCCESS_CODES.has(code);
 }
 
 /**
@@ -286,14 +301,10 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
                 : await pushoo(channel, request);
 
     const raw: any = (result && typeof result === 'object') ? result : { data: result };
-    const hasError = Boolean(raw.error) || raw.ok === false || raw.success === false || raw.status === 'failed';
-    const code = String(raw.code ?? raw.errcode ?? raw.retcode ?? raw.error_code ?? (hasError ? 'error' : 'ok'));
-    const accepted = code === 'ok' || code === '0'
-        || (code === '200' && ['pushplus', 'pushplushxtrip', 'bark'].includes(channel))
-        || (channel === 'wxpusher' && code === '1000');
-    const ok = !hasError && accepted;
-    const message = String(raw.msg || raw.errmsg || raw.message || raw.description || raw.error?.message
-        || (ok ? 'ok' : `推送失败（${code}）`));
+    const hasError: boolean = !!(raw && raw.error);
+    const code: string = String(raw.code || raw.errcode || (hasError ? 'error' : 'ok'));
+    const message: string = String(raw.msg || raw.errmsg || raw.message || (hasError ? (raw.error.message || 'push failed') : 'ok'));
+    const ok: boolean = isPushResultSuccess(raw);
 
     return {
         ok,
@@ -303,47 +314,10 @@ async function sendPushooMessage(payload: any = {}): Promise<{ ok: boolean; code
     };
 }
 
-function pushChannelError(entry: OfflineReminderChannel, required: boolean): string {
-    if (!PUSHOO_CHANNELS.has(entry.channel)) return '不支持的推送渠道';
-    if (required && !isPushChannelConfigured(entry)) {
-        if (entry.channel === 'smtp') return 'SMTP 邮件需要填写服务器地址、邮箱账号、授权码和收件人邮箱';
-        if (entry.channel === 'webhook') return 'Webhook 渠道需要填写接口地址';
-        if (entry.channel === 'dingtalk') return '钉钉渠道需要填写 Webhook 地址';
-        return '当前推送渠道需要填写 Token';
-    }
-    if (entry.channel === 'dingtalk' && entry.endpoint) {
-        try {
-            if (!/^https:\/\//i.test(entry.endpoint)) return '钉钉 Webhook 地址格式无效';
-            buildDingTalkWebhook(entry.endpoint, '');
-        } catch (error: any) {
-            return error.message;
-        }
-    }
-    return '';
-}
-
-async function sendPushChannels(
-    channels: OfflineReminderChannel[], message: { title: string; content: string }, send = sendPushooMessage,
-) {
-    return Promise.all(channels.map(async ({ channel, endpoint, token, secret, smtpHost, smtpPort, smtpUser, smtpPass, senderName, recipientEmail, emailContent }) => {
-        try {
-            const result = await send({
-                channel, endpoint, token, secret,
-                smtpHost, smtpPort, smtpUser, smtpPass, senderName, recipientEmail, emailContent,
-                ...message,
-            });
-            return { ...result, channel };
-        } catch (error) {
-            return { channel, ok: false, msg: error instanceof Error ? error.message : String(error) };
-        }
-    }));
-}
-
 module.exports = {
-    pushChannelError,
-    sendPushChannels,
     buildDingTalkWebhook,
     createDingTalkSign,
+    isPushResultSuccess,
     sendMeowMessage,
     sendPushooMessage,
 };

@@ -20,12 +20,14 @@ const { mountFarmRoutes } = require('./farm-routes');
 const { mountFriendRoutes } = require('./friend-routes');
 const { mountActivityCenterRoutes } = require('./activity-center-routes');
 const { mountCommerceRoutes } = require('./commerce-routes');
-const { mountSystemUpdateRoutes } = require('./system-update-routes');
-const { readWebBuildInfo } = require('./web-version');
+const { mountDebugRoutes } = require('./debug-routes');
+const { mountUpdateRoutes } = require('./update-routes');
 const { mountWxLoginRoutes } = require('./wx-login-routes');
 const { mountQqLoginRoutes } = require('./qq-login-routes');
-const { mountUserRoutes } = require('./user-routes');
 const { mountGiftCodeRoutes } = require('./giftcode-routes');
+// 本地多用户与系统更新能力：合并 404 后保留挂载
+const { mountUserRoutes } = require('./user-routes');
+const { mountSystemUpdateRoutes } = require('./system-update-routes');
 const { mountGameResourceSyncRoutes } = require('./game-resource-sync-routes');
 const {
     setupSocketIO,
@@ -60,7 +62,7 @@ function startAdminServer(dataProvider: any): void {
         }
 
         res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS, PUT');
-        res.header('Access-Control-Allow-Headers', 'Content-Type, x-account-id, x-admin-token, x-user-token, Authorization, x-proxy-api-key, x-proxy-api-url, x-proxy-app-id');
+        res.header('Access-Control-Allow-Headers', 'Content-Type, x-account-id, x-admin-token, x-proxy-api-key, x-proxy-api-url, x-proxy-app-id');
         res.header('Access-Control-Allow-Credentials', 'true');
         res.header('Access-Control-Max-Age', '86400');
 
@@ -68,70 +70,20 @@ function startAdminServer(dataProvider: any): void {
         next();
     });
 
-    const { getWebRootInfo } = require('../../config/runtime-paths');
-    const resolveActiveWebDirs = (): string[] => {
-        const { webRoot, fallbackRoots } = getWebRootInfo();
-        return [webRoot, ...fallbackRoots];
-    };
-    const staticMiddlewareCache = new Map<string, any>();
-    const setNoStoreHeaders = (res: any) => {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-        res.setHeader('Pragma', 'no-cache');
-    };
-    const serveDynamicWeb = (req: any, res: any, next: any) => {
-        if (req.path.startsWith('/api') || req.path.startsWith('/game-config') || req.path.startsWith('/socket.io')) return next();
-        const dirs = resolveActiveWebDirs();
-        for (const cached of staticMiddlewareCache.keys()) {
-            if (!dirs.includes(cached)) staticMiddlewareCache.delete(cached);
-        }
-        let idx = 0;
-        const step = (err?: any) => {
-            if (err) return next(err);
-            if (idx >= dirs.length) return next();
-            const dir = dirs[idx++];
-            let mw = staticMiddlewareCache.get(dir);
-            if (!mw) {
-                mw = express.static(dir, {
-                    setHeaders: (staticRes: any, filePath: string) => {
-                        const base = path.basename(filePath).toLowerCase();
-                        if (base === 'index.html' || base === 'version.json') {
-                            setNoStoreHeaders(staticRes);
-                        }
-                    },
-                });
-                staticMiddlewareCache.set(dir, mw);
-            }
-            mw(req, res, step);
-        };
-        step();
-    };
-    const sendDynamicIndex = (res: any, fallbackStatus: number) => {
-        for (const dir of resolveActiveWebDirs()) {
-            const indexPath = path.join(dir, 'index.html');
-            if (fs.existsSync(indexPath)) {
-                setNoStoreHeaders(res);
-                return res.sendFile(indexPath);
-            }
-        }
-        if (fallbackStatus !== 200) res.status(fallbackStatus);
-        res.send('web build not found. Please build the web project.');
-    };
-    app.get('/version.json', (_req: any, res: any) => {
-        setNoStoreHeaders(res);
-        const { webRoot } = getWebRootInfo();
-        const info = readWebBuildInfo(webRoot);
-        if (info) {
-            return res.json(info);
-        }
-        return res.json({ buildId: '', appVersion: '', builtAt: 0 });
-    });
-    const [webDist] = resolveActiveWebDirs();
-    app.use(serveDynamicWeb);
-    if (!fs.existsSync(webDist)) {
+    const webDist = path.join(__dirname, '../../../../web/dist');
+    if (fs.existsSync(webDist)) {
+        app.use(express.static(webDist, {
+            setHeaders: (res: any, filePath: string) => {
+                // index.html 指向带 hash 的构建产物，禁止强缓存以免重新构建后浏览器仍加载旧页面脚本。
+                if (filePath.endsWith(`${path.sep}index.html`) || filePath.endsWith('/index.html')) {
+                    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+                }
+            },
+        }));
+    } else {
         adminLogger.warn('web build not found', { webDist });
-        app.get('/', (_req: any, res: any) => sendDynamicIndex(res, 200));
+        app.get('/', (_req: any, res: any) => res.send('web build not found. Please build the web project.'));
     }
-    // 官方资源热同步的覆盖层优先：新版本配置/图标落在 data/game-config-sync，
     // 命中就返回覆盖层文件，没命中再回落到内置目录。
     const overlayStaticCache = new Map<string, any>();
     app.use('/game-config', (req: any, res: any, next: any) => {
@@ -148,7 +100,6 @@ function startAdminServer(dataProvider: any): void {
 
     // Mount route modules
     mountAuthRoutes(app, ctx);
-    mountUserRoutes(app, ctx);
     mountWxLoginRoutes(app, ctx);
     mountQqLoginRoutes(app, ctx);
     mountFarmRoutes(app, ctx);
@@ -156,16 +107,24 @@ function startAdminServer(dataProvider: any): void {
     mountAccountRoutes(app, ctx);
     mountActivityCenterRoutes(app, ctx);
     mountCommerceRoutes(app, ctx);
+    mountDebugRoutes(app, ctx);
+    mountUpdateRoutes(app, ctx);
+    mountGiftCodeRoutes(app, ctx);
+    mountUserRoutes(app, ctx);
     mountSystemUpdateRoutes(app, ctx);
     mountGameResourceSyncRoutes(app, ctx);
-    mountGiftCodeRoutes(app, ctx);
 
     // SPA fallback
     app.get('*', (req: any, res: any) => {
         if (req.path.startsWith('/api') || req.path.startsWith('/game-config')) {
              return res.status(404).json({ ok: false, error: 'Not Found' });
         }
-        return sendDynamicIndex(res, 404);
+        if (fs.existsSync(webDist)) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.sendFile(path.join(webDist, 'index.html'));
+        } else {
+            res.status(404).send('web build not found. Please build the web project.');
+        }
     });
 
     const port: number = CONFIG.adminPort || 3007;
@@ -176,15 +135,6 @@ function startAdminServer(dataProvider: any): void {
     // Setup Socket.IO
     setupSocketIO(ctx);
 
-}
-
-async function stopAdminServer(): Promise<void> {
-    const server = ctx?.server;
-    if (!server) return;
-    ctx?.io?.disconnectSockets(true);
-    const closed = new Promise<void>(resolve => server.close(() => resolve()));
-    server.closeAllConnections?.();
-    await closed;
 }
 
 function emitRealtimeStatus(accountId: string, status: any): void {
@@ -203,7 +153,7 @@ function emitRealtimeAccountLog(entry: any): void {
 }
 
 module.exports = {
-    startAdminServer, stopAdminServer,
+    startAdminServer,
     emitRealtimeStatus,
     emitRealtimeLog,
     emitRealtimeAccountLog,

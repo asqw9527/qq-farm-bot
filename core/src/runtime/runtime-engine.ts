@@ -10,6 +10,10 @@ const { createReloginReminderService } = require('./relogin-reminder');
 const { createRuntimeState } = require('./runtime-state');
 const { createWorkerManager } = require('./worker-manager');
 const { refreshAccountCode, canRefreshAccountCode } = require('../services/account-code-refresh');
+const { wxCredentialStore } = require('../services/wx-login/credential-store');
+const { WxLoginService } = require('../services/wx-login/service');
+const { createWxKickoutRecoveryService } = require('./wx-kickout-recovery');
+const { getNativeWxLoginCode } = require('../services/wx-login/native-protocol');
 
 const { listHostedSessions, findAccountSession } = require('../session/ipc');
 
@@ -69,6 +73,11 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         sendConfiguredPush,
     } = reloginReminder;
 
+    // 404 微信自动续期/踢出恢复：与本地 worker-manager 的 kickout 等待重连共存，
+    // 仅在凭据库存在对应微信长凭据时优先走 token 轮换，其余账号回退本地换码链路。
+    const wxLogin = new WxLoginService();
+    let wxRecovery: any = null;
+
     const { startWorker, stopWorker, restartWorker, callWorkerApi, cancelReconnect, startAccountWorker, stopAccountWorker, detachAllWorkers } = createWorkerManager({
         fork,
         WorkerThread: Worker,
@@ -92,8 +101,8 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             const list = accounts && Array.isArray(accounts.accounts) ? accounts.accounts : [];
             return list.find((acc: any) => String(acc && acc.id) === String(accountId)) || null;
         },
-        refreshAccountCode,
-        canRefreshAccountCode,
+        refreshAccountCode: refreshAccountCodeWithRecovery,
+        canRefreshAccountCode: canRefreshAccountCodeWithRecovery,
         onStatusSync: (accountId: string, status: any, accountName?: string) => {
             runtimeEvents.emit('status', { accountId, status, accountName });
             if (onStatusSync) onStatusSync(accountId, status, accountName);
@@ -103,6 +112,48 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
             if (onLog) onLog(entry, accountId, accountName);
         },
     });
+
+    wxRecovery = createWxKickoutRecoveryService({
+        store,
+        credentialStore: wxCredentialStore,
+        startWorker: (account: any) => startWorker(account),
+        isAccountRunning: (accountId: string) => !!workers[accountId],
+        issueCode: (loginBuffer: string, appId: string, options: any = {}) => (
+            options.provider === 'appstore2'
+                ? require('../services/wx-login/appstore2/native-protocol').getNativeWxLoginCode(loginBuffer, appId, { accountId: options.accountId })
+                : getNativeWxLoginCode(loginBuffer, appId)
+        ),
+        refreshLoginBuffer: (credential: any, options?: any) => wxLogin.refreshLoginBuffer(credential, options),
+        refreshOAuthToken: (credential: any, options?: any) => wxLogin.refreshOAuthToken(credential, options),
+        log,
+        addAccountLog,
+    });
+
+    async function refreshAccountCodeWithRecovery(account: any): Promise<any> {
+        const accountId = String(account && account.id || '');
+        if (wxRecovery && accountId) {
+            try {
+                const hasCredential = typeof wxCredentialStore.get === 'function' && wxCredentialStore.get(accountId);
+                if (hasCredential) {
+                    const refreshed = await wxRecovery.refreshCodeForStartup(accountId);
+                    if (refreshed && refreshed.code) {
+                        return { ok: true, code: refreshed.code, uin: refreshed.uin || refreshed.qquin || '' };
+                    }
+                }
+            } catch (error: any) {
+                log('[wx-recovery] startup refresh failed, fallback to local', String(error?.message || error).slice(0, 160));
+            }
+        }
+        return refreshAccountCode(account);
+    }
+
+    function canRefreshAccountCodeWithRecovery(account: any): boolean {
+        const accountId = String(account && account.id || '');
+        if (accountId && typeof wxCredentialStore.get === 'function' && wxCredentialStore.get(accountId)) return true;
+        return !!canRefreshAccountCode(account);
+    }
+
+    wxRecovery.rescheduleAll();
     const dataProvider = createDataProvider({
         workers,
         globalLogs: GLOBAL_LOGS,
@@ -212,6 +263,8 @@ function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
         callWorkerApi,
         log,
         addAccountLog,
+        wxCredentialStore,
+        getWxRecoveryStatus: (accountId: string) => wxRecovery ? wxRecovery.getStatus(accountId) : null,
     };
 }
 

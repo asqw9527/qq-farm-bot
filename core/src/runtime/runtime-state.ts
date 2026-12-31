@@ -186,20 +186,20 @@ function createRuntimeState(options: RuntimeStateOptions) {
             if (Number.isFinite(timeToMs) && Number.isFinite(logMs) && logMs > timeToMs) return false;
             if (tag && String(l.tag || '') !== tag) return false;
             if (moduleName) {
+                // 日志的模块信息多数落在 tag 上（meta.module 常为空），按 tag 归一化后一起匹配，
+                // 否则「按模块筛选」对农场/牧场/任务等日志几乎全部筛不出来。
                 const logModule = String((l.meta || {}).module || '');
-                // 日志的模块信息实际落在 tag 上（meta.module 多为空），按 tag 归一化后一起匹配
-                const tag = String(l.tag || '');
+                const logTag = String(l.tag || '');
                 const TAG_MODULE: Record<string, string> = {
                     '农场': 'farm', '好友': 'friend', '仓库': 'warehouse',
                     '牧场': 'ranch', '任务': 'task', '系统': 'system', '错误': 'system',
                     'QQ机器人': 'qqbot',
                 };
-                const tagModule = TAG_MODULE[tag] || '';
-                const modules = moduleName.split(',').map(s => s.trim()).filter(Boolean);
-                const matched = modules.some((m) => {
-                    if (m === 'system')
-                        return logModule === 'system' || tagModule === 'system';
-                    return logModule === m || tagModule === m;
+                const tagModule = TAG_MODULE[logTag] || '';
+                const modules = String(moduleName).split(',').map(part => part.trim()).filter(Boolean);
+                const matched = modules.some((name) => {
+                    if (name === 'system') return logModule === 'system' || tagModule === 'system';
+                    return logModule === name || tagModule === name;
                 });
                 if (!matched) return false;
             }
@@ -233,6 +233,47 @@ function createRuntimeState(options: RuntimeStateOptions) {
     };
 }
 
+/**
+ * 按当前服务器时刻刷新缓存状态里的下次检查剩余时间。
+ * worker 每 3 秒同步一次快照，期间前端重新订阅或轮询 /api/status 时若直接返回旧 remainSec，
+ * 会出现 1~3 秒的倒计时回跳；利用同机下发的 nextRunAt 实时重算可消除陈旧偏移。
+ */
+function refreshStatusNextChecks(status: any, nowMs: number = Date.now()): any {
+    if (!status || typeof status !== 'object') return status;
+    if (!status.connection?.connected) return status;
+    const raw = status.nextChecks;
+    if (!raw || typeof raw !== 'object') return status;
+
+    const farmNextRunAt = Number(raw.farmNextRunAt || 0);
+    const friendNextRunAt = Number(raw.friendNextRunAt || 0);
+    if (!(farmNextRunAt > 0) && !(friendNextRunAt > 0)) return status;
+
+    const nextChecks: Record<string, any> = { ...raw };
+    if (farmNextRunAt > 0) {
+        const farmRemainMs = Math.max(0, farmNextRunAt - nowMs);
+        nextChecks.farmRemainMs = farmRemainMs;
+        nextChecks.farmRemainSec = Math.max(0, Math.ceil(farmRemainMs / 1000));
+    }
+    if (friendNextRunAt > 0) {
+        const friendRemainMs = Math.max(0, friendNextRunAt - nowMs);
+        const friendRemainSec = Math.max(0, Math.ceil(friendRemainMs / 1000));
+        const helpOff = raw.helpDisabled === true || Number(raw.helpRemainSec) < 0;
+        const stealOff = raw.stealDisabled === true || Number(raw.stealRemainSec) < 0;
+        nextChecks.friendRemainMs = friendRemainMs;
+        nextChecks.friendRemainSec = friendRemainSec;
+        nextChecks.helpRemainMs = helpOff ? -1 : friendRemainMs;
+        nextChecks.helpRemainSec = helpOff ? -1 : friendRemainSec;
+        nextChecks.stealRemainMs = stealOff ? -1 : friendRemainMs;
+        nextChecks.stealRemainSec = stealOff ? -1 : friendRemainSec;
+    }
+
+    return {
+        ...status,
+        nextChecks,
+    };
+}
+
 module.exports = {
     createRuntimeState,
+    refreshStatusNextChecks,
 };

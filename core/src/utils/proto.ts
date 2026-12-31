@@ -25,6 +25,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'ranchpb.proto'),
         getResourcePath('proto', 'ranchlabpb.proto'),
         getResourcePath('proto', 'ranchdecorpb.proto'),
+        getResourcePath('proto', 'restaurantpb.proto'),
         getResourcePath('proto', 'plantpb.proto'),
         getResourcePath('proto', 'corepb.proto'),
         getResourcePath('proto', 'shoppb.proto'),
@@ -89,6 +90,7 @@ async function loadProto(): Promise<void> {
         'TravelReceivedInvite',
         'PlaceItemRequest',
         'PlaceItemReply',
+        'BuyGoodsReply',
         'SendInviteRequest',
         'SendInviteReply',
         'GrowthFundOperateRequest',
@@ -147,6 +149,12 @@ async function loadProto(): Promise<void> {
             if (definition instanceof protobufModule.Type) types[`Ranch${definition.name}`] = definition as protobuf.Type;
         }
     }
+    {
+        const definitions = root.lookup('gamepb.restaurantpb') as protobuf.Namespace;
+        for (const definition of definitions.nestedArray) {
+            if (definition instanceof protobufModule.Type) types[`Restaurant${definition.name}`] = definition as protobuf.Type;
+        }
+    }
 
     // 用户
     types.LoginRequest = root.lookupType('gamepb.userpb.LoginRequest');
@@ -203,6 +211,9 @@ async function loadProto(): Promise<void> {
     types.UseRequest = root.lookupType('gamepb.itempb.UseRequest');
     types.UseTarget = root.lookupType('gamepb.itempb.UseTarget');
     types.UseReply = root.lookupType('gamepb.itempb.UseReply');
+    // 官方 UseReply 的餐厅 / 外卖专属回包：摆放鲜花与卖出菜品的结果。
+    types.UseTakeoutReply = root.lookupType('gamepb.itempb.UseTakeoutReply');
+    types.RestaurantItemUseResult = root.lookupType('gamepb.restaurantpb.RestaurantItemUseResult');
     types.BatchUseRequest = root.lookupType('gamepb.itempb.BatchUseRequest');
     types.BatchUseReply = root.lookupType('gamepb.itempb.BatchUseReply');
     types.LockItemsRequest = root.lookupType('gamepb.itempb.LockItemsRequest');
@@ -238,6 +249,9 @@ async function loadProto(): Promise<void> {
     types.GetTodayClaimStatusReply = root.lookupType('gamepb.redpacketpb.GetTodayClaimStatusReply');
     types.ClaimRedPacketRequest = root.lookupType('gamepb.redpacketpb.ClaimRedPacketRequest');
     types.ClaimRedPacketReply = root.lookupType('gamepb.redpacketpb.ClaimRedPacketReply');
+    types.GetMallProfilesRequest = root.lookupType('gamepb.mallpb.GetMallProfilesRequest');
+    types.GetMallProfilesReply = root.lookupType('gamepb.mallpb.GetMallProfilesReply');
+    types.MallProfile = root.lookupType('gamepb.mallpb.MallProfile');
     types.GetMallListBySlotTypeRequest = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeRequest');
     types.GetMallListBySlotTypeResponse = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeResponse');
     types.MallGoods = root.lookupType('gamepb.mallpb.MallGoods');
@@ -380,6 +394,12 @@ async function loadProto(): Promise<void> {
     types.YshfShareRequest = root.lookupType('gamepb.activitypb.YshfShareRequest');
     types.ActivityData = root.lookupType('gamepb.activitypb.ActivityData');
     types.ActivityOperateReply = root.lookupType('gamepb.activitypb.ActivityOperateReply');
+    for (const name of ['TaskInfo', 'TaskTierInfo', 'ActivityBodyTask', 'TaskClaimReq', 'TaskClaimRsp', 'TaskTierClaimReq', 'TaskTierClaimRsp', 'RestaurantActivityOperateRequest']) {
+        types[name] = root.lookupType(`gamepb.activitypb.${name}`);
+    }
+    for (const name of ['GrowthFundClaimReq', 'GrowthFundClaimedTier', 'GrowthFundGroupView', 'GrowthFundGroupOfferView', 'GrowthFundPendingGift', 'GrowthFundGroupGift']) {
+        types[name] = root.lookupType(`gamepb.activitypb.${name}`);
+    }
     for (const name of ['ShareRewardArk', 'ShareRewardArkClickParam']) {
         types[name] = root.lookupType(`gamepb.activitypb.${name}`);
     }

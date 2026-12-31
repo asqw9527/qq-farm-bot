@@ -4,6 +4,7 @@ export interface MenuItem {
   label: string
   icon: string
   component: () => Promise<any>
+  props?: Record<string, any>
   meta?: {
     fullBleed?: boolean
     gameSpace?: 'ranch'
@@ -67,6 +68,14 @@ export const menuRoutes: MenuItem[] = [
     label: '游戏商城',
     icon: 'i-carbon-shopping-cart',
     component: () => import('@/views/GameMall.vue'),
+  },
+  {
+    path: 'restaurant',
+    name: 'restaurant',
+    label: '餐厅',
+    icon: 'i-carbon-restaurant',
+    component: () => import('@/views/Restaurant.vue'),
+    props: { page: 'personal' },
   },
   {
     path: 'users',

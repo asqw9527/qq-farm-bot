@@ -575,6 +575,16 @@ function createDataProvider(options: DataProviderOptions) {
             return true;
         },
 
+        // 餐厅第三场景：与 worker-api 的餐厅命令一一对应。
+        getRestaurantState: (accountRef: string, view = 'overview') => callWorkerApi(resolveAccountRefId(accountRef), 'getRestaurantState', view),
+        operateRestaurant: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateRestaurant', action, input),
+        getRestaurantCareer: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRestaurantCareer'),
+        getRestaurantBag: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRestaurantBag'),
+        getRestaurantTasks: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRestaurantTasks'),
+        getRestaurantAutomationReport: (ref: string) => callWorkerApi(resolveAccountRefId(ref), 'getRestaurantAutomationReport'),
+        previewRestaurantAutomation: (ref: string) => callWorkerApi(resolveAccountRefId(ref), 'previewRestaurantAutomation'),
+        reviewRestaurantAutomation: (ref: string, id: string) => callWorkerApi(resolveAccountRefId(ref), 'reviewRestaurantAutomation', id),
+        runRestaurantAutomation: (accountRef: string, automation?: any, options?: any) => callWorkerApi(resolveAccountRefId(accountRef), 'runRestaurantAutomation', automation, options),
         isAccountRunning: (accountRef: string) => {
             const accountId = resolveAccountRefId(accountRef);
             return !!(accountId && workers[accountId]);

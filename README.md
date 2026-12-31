@@ -1,6 +1,3 @@
-> [!WARNING]
-> 上游仓库 `liyangpengs/qq-farm-bot` 已于 2026-11-25 宣布停更。本仓库在其停更前的最终代码基础上继续维护，并保留了多用户权限、账号加密与安全加固改动。
-
 # QQ 农场多账号挂机 + Web 面板
 
 基于 Node.js 的 QQ 农场自动化工具，提供多账号挂机、农场与好友自动化、独立图鉴与藏品、活动中心、商城、数据分析和 Web 控制面板。当前项目版本为 `20261102`，QQ 与微信游戏协议版本均为 `1.19.0.2_20261228`，两端独立维护版本配置和 TSDK/WASM。
@@ -22,7 +19,7 @@
 ### 账号与登录
 
 - 游戏账号可无限添加并独立运行，每个账号可单独配置种植、好友、自动化和执行间隔策略
-- 支持抓包 Code 登录、微信扫码登录和 QQ扫码登录
+- 支持抓包 Code 登录、微信扫码登录（应用宝 / 应用宝2）和 QQ扫码登录
 - 支持账号启停、状态监控、实时日志和离线提醒
 - Web 面板只保留一个超级管理员，不提供注册、普通用户和租户隔离
 
@@ -36,6 +33,8 @@
 
 ### 图鉴
 
+- 农场和牧场可分别开启“自动领取图鉴奖励”，按账号保存，默认开启。农场覆盖普通／超变图鉴，牧场覆盖普通／巨大图鉴。
+- 农场在线时每五分钟检查一次可领等级；领取与手动操作串行，关闭开关会取消尚未发出的自动领奖。结果未知或回读失败会按账号持久保留待核对记录，后续仅在服务端确认这些等级已领取后解除保护，重启不会盲目重领。
 - 在“个人 → 图鉴”中查看作物图鉴和超变图鉴的等级、进度及果实收藏状态
 - 作物图鉴按游戏配置排序展示作物，收藏奖励统一放在详情弹窗中查看
 - 超变图鉴依据 `Illustrated.json` 的 `param` 和 `type` 字段区分黄金果实、活动果实与装扮果实，不依赖果实名或协议奖励分类字段推断
@@ -79,6 +78,7 @@
 - 作物收益分析、策略预览、批量维护作物黑名单
 - 设置页统一管理游戏账号、自动化策略、运行环境、管理员密码和下线提醒
 - 基于 `pushoo` 的实例级事件推送，可配置通知渠道和离线自动清理时间
+- 检测上游新版本：侧栏徽标 + 更新弹窗 + 一键更新（需安装可选的宿主机更新器，见 [docs/updater.md](docs/updater.md)）
 
 ## 技术栈
 
@@ -111,7 +111,7 @@ pnpm --version
 Windows、Linux 和 macOS 均可使用以下方式：
 
 ```bash
-git clone https://github.com/asqw9527/qq-farm-bot.git
+git clone https://github.com/liyangpengs/qq-farm-bot.git
 cd qq-farm-bot
 pnpm install
 pnpm dev
@@ -137,7 +137,7 @@ pnpm dev:core
 ### Linux 后台脚本
 
 ```bash
-git clone https://github.com/asqw9527/qq-farm-bot.git
+git clone https://github.com/liyangpengs/qq-farm-bot.git
 cd qq-farm-bot
 corepack enable
 bash ./start.sh
@@ -159,7 +159,7 @@ bash ./stop.sh
 ### Docker Compose
 
 ```bash
-git clone https://github.com/asqw9527/qq-farm-bot.git
+git clone https://github.com/liyangpengs/qq-farm-bot.git
 cd qq-farm-bot
 docker compose up -d --build
 
@@ -196,9 +196,13 @@ NPM_REGISTRY=https://registry.npmmirror.com/
 
 如需显式指定基础镜像或 pnpm 版本，也可以配置 `NODE_IMAGE` 和 `PNPM_VERSION`。修改构建参数或排查旧缓存问题时请执行 `docker compose build --pull --no-cache`，确保重新拉取基础镜像并安装依赖。
 
+### 面板内更新（可选）
+
+`tools/updater` 提供宿主机侧更新器：定时检查上游新提交并推送 Bark 通知，在面板侧栏显示「新版本」徽标，支持在更新弹窗里一键构建、重启、健康检查与失败回滚。安装与配置见 [docs/updater.md](docs/updater.md)。未安装时面板只提示「尚未检测到宿主机更新器」，其余功能不受影响。
+
 ### 二进制发布版
 
-可从 [Releases](https://github.com/asqw9527/qq-farm-bot/releases) 下载对应平台文件，也可以自行构建：
+可从 [Releases](https://github.com/liyangpengs/qq-farm-bot/releases) 下载对应平台文件，也可以自行构建：
 
 ```bash
 pnpm install
@@ -376,13 +380,17 @@ pnpm -C core exec tsx ../tools/audit-capture-compatibility.js <capture-dir>
 - [系统配置客户端版本显示不一致与默认版本升级修复](docs/system-config-client-version-fix.md)
 - [货币流水请求级显式归因与活动文案修复](docs/currency-ledger-attribution-fix.md)
 - [配置存储、迁移与缓存](docs/config-storage.md)
+- [好友牧场总开关持久化修复](docs/ranch-friend-master-persist-fix.md)
+- [自动培育闪耀幼崽与全极曜图鉴方案](docs/ranch-lab-auto-plan.md)
 - [2026-10-22 游戏版本与资源对齐](docs/game-update-20261022.md)
 - [扫码登录后启动窗口误报 500 修复](docs/login-startup-500-fix.md)
+- [iOS Safari 移动端适配与交互修复记录](docs/ios-safari-mobile-fix.md)
 - [雨落成诗活动协议与实现](docs/weather-activity.md)
 - [神秘商人、游戏商城与购买协议](docs/shop-protocols.md)
 - [好友宠物缓存与每日同步](docs/friend-pet-cache.md)
 - [个人页宠物协议](docs/pet-protocols.md)
 - [口令码兑换协议与实现](docs/giftcode-20261201.md)
+- [应用宝2扫码与自动续期](docs/appstore2-implementation-outline.md)（[验收与回滚手册](docs/appstore2-acceptance.md)）
 
 ## 免责声明
 

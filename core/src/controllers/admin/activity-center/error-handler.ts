@@ -1,7 +1,7 @@
 import type { Response } from 'express';
 
 const ACTIVITY_ERROR_MESSAGES: Record<string, string> = {
-    '1034014': '今日青梅种子已经领取，无需重复领取',
+    '1034014': '今日黑布林种子已经领取，无需重复领取',
     '1034091': '当前爱心不足，无法捐赠',
     '1034087': '该公益进度奖励档位已经领取',
     '1034088': '今天还没有收获小红花，暂时无法领取公益礼包',
@@ -77,15 +77,6 @@ const ACTIVITY_ERROR_MESSAGES: Record<string, string> = {
     YSHF_SHOP_CLOSED: '这个铺子当前不收蜜薯，请换一家',
     YSHF_SHOP_UNKNOWN: '铺子信息查不到，请刷新后重试',
     YSHF_SHOP_QUOTA_INSUFFICIENT: '这个铺子今日额度不足，请换一家',
-    // 11-28 热更：卖好友铺子必须带对方当天的分享标识
-    '1034184': '分享链接已失效，请重新联系店主分享',
-    YSHF_SHARE_KEY_MISSING: '这家铺子缺今日分享标识，请先让对方分享铺子或手动导入标识',
-    YSHF_SHARE_KEY_EXPIRED: '分享标识已过期，请让对方重新分享铺子',
-    YSHF_SHARE_KEY_LOCKED: '分享标识暂时被占用，请稍后重试',
-    YSHF_SHARE_KEY_SAVE_FAILED: '分享标识写入失败，请重试分享',
-    YSHF_SHARE_KEY_STORE_MISSING: '分享标识存档不可用，请检查运行目录权限',
-    INVALID_YSHF_SHARE_KEY: '分享标识格式不正确，应为 UUID 或 32 位十六进制',
-    INVALID_YSHF_SHOP_GID: '铺子主人 GID 无效',
     YSHF_QUOTE_NOT_READY: '铺子行情尚未就绪，请稍后刷新重试',
     YSHF_BALANCE_UNKNOWN: '背包余额读取失败，请稍后重试',
     YSHF_NO_COMMISSION: '当前没有可领取的收购提成',
@@ -123,6 +114,11 @@ function activityErrorResponse(error: any): { code: string; message: string } {
     if (rawMessage.includes('发送失败') || rawMessage.includes('请求被中断')) return { code: 'ACTIVITY_REQUEST_INTERRUPTED', message: '活动请求未能完成，请稍后重试' };
     if (rawMessage.includes('不匹配的活动 ID') || rawMessage.includes('未知操作类型') || rawMessage.includes('回包缺少动态状态')) {
         return { code: 'ACTIVITY_DATA_CHANGED', message: '活动数据已经更新，请刷新页面后再试' };
+    }
+    // 业务错误自带可读中文原因（如碎片不足、宠物犬不存在），原样给到界面，
+    // 否则用户只看到一句「活动操作失败」，无从判断。
+    if (/[\u4e00-\u9fa5]/.test(rawMessage) && rawMessage !== '活动操作失败') {
+        return { code: protocolCode || 'ACTIVITY_OPERATION_FAILED', message: rawMessage };
     }
     return { code: protocolCode || 'ACTIVITY_OPERATION_FAILED', message: '活动操作失败，请刷新页面后重试' };
 }

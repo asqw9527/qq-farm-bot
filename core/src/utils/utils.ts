@@ -10,7 +10,8 @@ const { createModuleLogger, sanitizeMeta } = require('../services/logger');
 const coreLogger = createModuleLogger('core');
 
 // ============ 服务器时间状态 ============
-let serverTimeOffsetMs = 0;
+let serverTimeMs: number = 0;
+let localTimeAtSync: number = 0;
 const dateFormatters: Map<string, Intl.DateTimeFormat> = new Map();
 const timeFormatters: Map<string, Intl.DateTimeFormat> = new Map();
 
@@ -28,16 +29,15 @@ function toNum(val: Long | number | null | undefined): number {
 
 /** 获取当前推算的服务器时间(秒) */
 function getServerTimeSec(): number {
-    return Math.floor((Date.now() + serverTimeOffsetMs) / 1000);
-}
-
-function serverTimeToLocalMs(timestampMs: number): number {
-    return timestampMs - serverTimeOffsetMs;
+    if (!serverTimeMs) return Math.floor(Date.now() / 1000);
+    const elapsed = Date.now() - localTimeAtSync;
+    return Math.floor((serverTimeMs + elapsed) / 1000);
 }
 
 /** 同步服务器时间 */
 function syncServerTime(ms: number): void {
-    serverTimeOffsetMs = ms ? ms - Date.now() : 0;
+    serverTimeMs = ms;
+    localTimeAtSync = Date.now();
 }
 
 function getDateFormatter(timeZone: string): Intl.DateTimeFormat {
@@ -126,9 +126,14 @@ function resolveModuleTag(moduleName: string): string {
     const moduleMap: Record<string, string> = {
         farm: '农场',
         ranch: '牧场',
+        restaurant: '餐厅',
         friend: '好友',
+        'close-friend': '好友',
         warehouse: '仓库',
         task: '任务',
+        activity: '活动',
+        pet: '宠物',
+        dog: '宠物',
         system: '系统',
     };
     const m = String(moduleName || '').trim();
@@ -140,12 +145,15 @@ function inferModuleFromTag(tag: string): string {
     const tagMap: Record<string, string> = {
         农场: 'farm',
         牧场: 'ranch',
+        餐厅: 'restaurant',
         商店: 'warehouse',
         购买: 'warehouse',
         仓库: 'warehouse',
         好友: 'friend',
         任务: 'task',
         活跃: 'task',
+        活动: 'activity',
+        宠物: 'pet',
         系统: 'system',
         错误: 'system',
         WS: 'system',
@@ -215,7 +223,7 @@ function randomDelay(minMs: number, maxMs: number): Promise<void> {
 module.exports = {
     toLong, toNum,
     setLogHook,
-    getServerTimeSec, serverTimeToLocalMs, syncServerTime, getSystemDateKey, getSystemClockMinutes,
+    getServerTimeSec, syncServerTime, getSystemDateKey, getSystemClockMinutes,
     formatDateKeyInTimeZone, formatSystemDateTime24, toTimeSec,
     log, logWarn, sleep, randomDelay,
 };

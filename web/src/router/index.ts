@@ -59,6 +59,7 @@ const router = createRouter({
         path: route.path,
         name: route.name,
         component: route.component,
+        props: route.props,
         meta: route.meta,
       })),
     },

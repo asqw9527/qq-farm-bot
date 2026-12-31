@@ -145,6 +145,30 @@ let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
 
+let restaurantDeferredUntil = 0;
+function restaurantNextRunAt(): number {
+    // 只需等首轮自家农场巡查结束即可运行；不死等 5–10 分钟的首轮好友巡查，
+    // restaurantHasTime 已保证不会打断正在进行或即将到期的好友任务。
+    if (!unifiedSchedulerRunning || !initialFarmCheckDone || farmTaskRunning || friendTaskRunning
+        || !getAutomation().restaurant_auto_enabled) return Infinity;
+    return Math.max(restaurantDeferredUntil, require('../services/restaurant-automation').nextRunAt());
+}
+function restaurantHasTime(): boolean {
+    return unifiedSchedulerRunning && session.loginReady && !farmTaskRunning && !friendTaskRunning
+        && Date.now() < Math.min(nextFarmRunAt, nextFriendRunAt) && isGatewayHealthyForBusiness(getGatewayLoad());
+}
+function requestRestaurantTick(): void {
+    if (Date.now() < restaurantNextRunAt()) return;
+    if (!restaurantHasTime() || !isGatewayIdleForLowPriority(getGatewayLoad())) {
+        restaurantDeferredUntil = Date.now() + 3000;
+        return;
+    }
+    // 自动餐厅巡查是低优先级长轮次，和宠物等后台补数一样只在网关空闲时发送。
+    // 手动餐厅操作不经过这里，仍按前台班次处理。
+    void runWithRequestClass('background', () => require('../services/restaurant-automation').runRestaurantTick())
+        .catch((err: any) => logWarn('餐厅', err.message));
+}
+
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
     if (!unifiedSchedulerRunning || ranchRoutineQueued || farmTaskRunning || friendTaskRunning
@@ -443,13 +467,14 @@ async function runUnifiedTick(): Promise<void> {
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
     const dueFriend = now >= nextFriendRunAt;
-    if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
+    if (!dueFarm && !dueFriend && now < Math.min(ranchNextRunAt(), restaurantNextRunAt())) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
     if (dueFarm) await runExclusiveAutomationTask('farm_tick', () => runFarmTick(auto));
     if (!unifiedSchedulerRunning || !session.loginReady || generation !== session.runtimeGeneration) return;
     if (dueFriend && !friendTaskRunning) void runFriendTick(auto);
+    requestRestaurantTick();
     void runRanchRoutine(true).catch((error: any) => logWarn('牧场', `牧场例程失败：${error.message}`));
 }
 
@@ -465,6 +490,7 @@ function scheduleUnifiedNextTick(): void {
         farmTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFarmRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFriendRunAt) || (now + 1000)),
         ranchNextRunAt(),
+        restaurantNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
     const delayMs = Math.max(1000, nextAt - now); // 最低 1 秒
@@ -495,6 +521,8 @@ function startUnifiedScheduler(): void {
 
 function stopUnifiedScheduler(): void {
     unifiedSchedulerRunning = false;
+    restaurantDeferredUntil = 0;
+    require('../services/restaurant-automation').resetSchedule?.();
     farmTaskRunning = false;
     friendTaskRunning = false;
     workerScheduler.clear('unified_next_tick');
@@ -545,6 +573,7 @@ async function runStartupSequence(canContinue: () => boolean = () => session.log
         startCloseFriendTimer();
         startSolarTermClaimTimer();
         startQingMeiTimer();
+        startRestaurantTimer();
         startTravelTimer(workerScheduler, () => session.loginReady);
         startPetCareTimer(workerScheduler, () => session.loginReady);
     } catch (e: any) {
@@ -750,6 +779,12 @@ function stopQingMeiTimer(): void {
     workerScheduler.clear('qingmei_interval');
 }
 
+function startRestaurantTimer(changed = false): void {
+    const generation = session.runtimeGeneration;
+    require('../services/restaurant-automation').startRestaurantTimer(workerScheduler,
+        () => session.loginReady && generation === session.runtimeGeneration, scheduleUnifiedNextTick, restaurantHasTime, changed);
+}
+
 function startQingMeiTimer(): void {
     stopQingMeiTimer();
     if (!session.loginReady || !isQingMeiAutomationEnabled(getAutomation())) return;
@@ -861,11 +896,15 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {  
                 });
             }
 
-            startMysteryShopTimer();
-            startRareShopTimer();
+            // 这两个定时器注册后会立即检查，普通配置同步不能触发首跑或重置周期。
+            if (require('../services/mystery-shop-auto').mysteryShopConfigChanged(prevAuto, nextAuto))
+                startMysteryShopTimer();
+            if (require('../services/rare-shop-auto').rareShopConfigChanged(prevAuto, nextAuto))
+                startRareShopTimer();
             startCloseFriendTimer();
             startSolarTermClaimTimer();
             startQingMeiTimer();
+        startRestaurantTimer();
             if (!!prevAuto?.star_solar_claim !== !!nextAuto?.star_solar_claim) {
                 // 刚打开就查一次：节令窗口只有几天，不该为了等一个半小时的间隔错过可领的。
                 workerScheduler.setTimeoutTask('solar_term_claim_after_save', 800, () => {

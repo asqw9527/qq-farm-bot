@@ -265,87 +265,9 @@ function createQingMeiAutomation(deps: {
     return { runQingMeiAutomation };
 }
 
-let qingMeiAutomation: any = null;
-let lastIntervalMs = 0;
-
-/** 单轮定时器回调：注入 worker 进程内的琼酿服务，连接上下文由 sendMsgAsync 持有。 */
-async function runQingMeiTick(scheduler: any, isReady: () => boolean): Promise<void> {
-    const { log, getServerTimeSec } = require('../utils/utils');
-    if (!isReady()) return;
-    const { getAutomation } = require('../models/store');
-    const { runExclusiveAutomationTask } = require('./automation-lock');
-    const automation = getAutomation() || {};
-    if (!isQingMeiAutomationEnabled(automation)) {
-        if (scheduler) {
-            scheduler.clear('qingmei_initial');
-            scheduler.clear('qingmei_interval');
-            lastIntervalMs = 0;
-        }
-        return;
-    }
-    if (!qingMeiAutomation) {
-        const service = require('./activity-center');
-        qingMeiAutomation = createQingMeiAutomation({
-            getActivity: () => service.getCurrentQingMeiActivity(),
-            claimSeed: () => service.claimQingMeiDailySeed(),
-            purchaseMallOffer: (kind: 'coupon' | 'diamond') => service.purchaseQingMeiMallOffer(kind),
-            startBrew: (ingredients: Array<{ uid: string, count: number }>) => service.startQingMeiBrew(ingredients),
-            continueBrew: () => service.continueQingMeiBrew(),
-            settleBrew: () => service.settleQingMeiBrew(),
-            getServerTimeSec,
-            log,
-        });
-    }
-    await runExclusiveAutomationTask('qingmei', async () => {
-        if (!isReady()) return;
-        const current = getAutomation() || {};
-        try {
-            await qingMeiAutomation.runQingMeiAutomation({
-                claimSeed: current.qingmei_auto_claim_seed === true,
-                brewSell: current.qingmei_auto_brew_sell === true,
-                buyCoupon: current.qingmei_auto_buy_coupon === true,
-                buyDiamond: current.qingmei_auto_buy_diamond === true,
-            });
-        } catch (error: any) {
-            log('活动', `琼酿换万金自动化本轮异常: ${error?.message || error}`, {
-                module: 'activity', event: '琼酿换万金自动', result: 'error',
-            });
-        }
-    });
-}
-
-function startQingMeiTimer(scheduler: any, isReady: () => boolean): void {
-    if (!isReady()) return;
-    const { isQingMeiActivityActive } = require('../config/qingmei-activity-window');
-    if (!isQingMeiActivityActive()) {
-        scheduler.clear('qingmei_initial');
-        scheduler.clear('qingmei_interval');
-        lastIntervalMs = 0;
-        return;
-    }
-    const { getAutomation } = require('../models/store');
-    if (!isQingMeiAutomationEnabled(getAutomation())) {
-        scheduler.clear('qingmei_initial');
-        scheduler.clear('qingmei_interval');
-        lastIntervalMs = 0;
-        return;
-    }
-    if (typeof scheduler.has === 'function' && scheduler.has('qingmei_interval') && lastIntervalMs === QINGMEI_CHECK_INTERVAL_MS) return;
-    scheduler.clear('qingmei_initial');
-    scheduler.clear('qingmei_interval');
-    lastIntervalMs = QINGMEI_CHECK_INTERVAL_MS;
-    scheduler.setTimeoutTask('qingmei_initial', 5000, () => {
-        runQingMeiTick(scheduler, isReady).catch(() => null);
-    });
-    scheduler.setIntervalTask('qingmei_interval', QINGMEI_CHECK_INTERVAL_MS, () => {
-        runQingMeiTick(scheduler, isReady).catch(() => null);
-    }, { phaseMs: 30000 });
-}
-
 module.exports = {
     createQingMeiAutomation,
     isQingMeiAutomationEnabled,
-    startQingMeiTimer,
     QINGMEI_AUTOMATION_KEYS,
     QINGMEI_CHECK_INTERVAL_MS,
     QINGMEI_TASK_SPACER_MS,

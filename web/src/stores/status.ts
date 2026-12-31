@@ -65,6 +65,12 @@ export const useStatusStore = defineStore('status', () => {
       && !!status.value?.connection?.connected
   })
 
+  /** 餐厅视图使用的状态就绪判定：当前账号状态已加载且与账号匹配。 */
+  const currentStatusReady = computed(() => {
+    const accountId = String(accountStore.currentAccountId || '')
+    return !!accountId && !!status.value && String(status.value?.accountId || '') === accountId
+  })
+
   let socket: Socket | null = null
   let hasRealtimeConnected = false
   let reconnectDelayTimer: ReturnType<typeof setTimeout> | null = null
@@ -372,6 +378,7 @@ export const useStatusStore = defineStore('status', () => {
     realtimeReconnectCount,
     serverWebBuildId,
     currentAccountConnected,
+    currentStatusReady,
     realtimeLogsEnabled,
     fetchStatus,
     fetchDiamond,

@@ -6,11 +6,13 @@ const { runExclusiveAutomationTask } = require('../automation-lock');
 const { getAmbientSendContext, runWithSendContext } = require('./context');
 const { logWarn } = require('../../utils/utils');
 const { error } = require('./model');
+const { buildLedgerAttribution } = require('../../utils/ledger-attribution');
 
 const ROUTES: Record<string, [string, string, string, string?]> = {
     cells: ['homesteadpb.HomesteadService', 'AllCells', 'RanchAllCells'],
     buildings: ['homesteadpb.HomesteadService', 'GetBuildingList', 'RanchGetBuildingList'],
     facility: ['homesteadpb.HomesteadService', 'GetFacilityDetail', 'RanchGetFacilityDetail'],
+    // 21 级开放的棚需要单独激活（state=3 → 1），光靠 upgrade 不会自动解锁。
     activateShed: ['homesteadpb.HomesteadService', 'ActivateFacility', 'RanchActivateFacility'],
     activateFacility: ['homesteadpb.HomesteadService', 'ActivateFacility', 'RanchActivateFacility'],
     lab: ['ranchlabpb.RanchLabService', 'GetLabInfo', 'RanchGetLabInfo'],
@@ -18,9 +20,11 @@ const ROUTES: Record<string, [string, string, string, string?]> = {
     decor: ['ranchdecorpb.RanchDecorService', 'GetRanchDecorPanel', 'RanchGetRanchDecorPanel'],
     placeDecor: ['ranchdecorpb.RanchDecorService', 'PlaceDecor', 'RanchPlaceDecor'],
     recallDecor: ['ranchdecorpb.RanchDecorService', 'RecallDecor', 'RanchRecallDecor'],
-    // 方法名与消息名以 2026-12-20 抓包为准：ClaimDecorRewards（复数）。
+    // 方法名与消息名以 2026-12-20 抓包为准：ClaimDecorRewards（复数），
+    // proto 消息 ClaimDecorRewardsRequest/Reply 自动注册为 RanchClaimDecorRewards*。
     claimDecorReward: ['ranchdecorpb.RanchDecorService', 'ClaimDecorRewards', 'RanchClaimDecorRewards'],
     upgrade: ['homesteadpb.HomesteadService', 'UpgradeBuilding', 'RanchUpgradeBuilding'],
+    // 沙漏（1006）加速：扣的是沙漏秒数，减的是建筑升级剩余时间。
     speedUpUpgrade: ['homesteadpb.HomesteadService', 'SpeedUpBuildingUpgrade', 'RanchSpeedUpBuildingUpgrade'],
     completeUpgrade: ['homesteadpb.HomesteadService', 'CompleteBuildingUpgrade', 'RanchCompleteBuildingUpgrade'],
     addGrass: ['homesteadpb.FeedMachineService', 'AddFeed', 'RanchAddFeed'],
@@ -39,12 +43,15 @@ const ROUTES: Record<string, [string, string, string, string?]> = {
     putMosquito: ['animalpb.RanchService', 'PutHazard', 'RanchPutHazard'],
     bag: ['itempb.ItemService', 'GetBag', 'RanchGetBag'],
     bagTabs: ['itempb.ItemService', 'GetBagTab', 'RanchGetBagTab'],
-    // 第 4 段必须显式给回包类型，否则按 `${type}Reply` 找不到消息。
+    // 上锁/解锁走同一对 RPC，方向由动作名决定。第 4 段必须显式给回包类型，
+    // 否则 rpc 会按 `${type}Reply` 找不到消息（LockItems 的回复叫 LockItemsReply，
+    // 但 type 本身不是消息名），解码直接抛错。
     lockItems: ['itempb.ItemService', 'LockItems', 'LockItems', 'LockItemsReply'],
     unlockItems: ['itempb.ItemService', 'UnlockItems', 'UnlockItems', 'UnlockItemsReply'],
     sell: ['itempb.ItemService', 'Sell', 'RanchSell'],
     useCan: ['itempb.ItemService', 'Use', 'RanchUse'],
     useItem: ['itempb.ItemService', 'Use', 'Use', 'UseReply'],
+    // 读取集市轮次状态：RotationShopNotify 只推送到访，具体场次/时间要从 ShopProfiles 拉。
     shopProfiles: ['shoppb.ShopService', 'ShopProfiles', 'ShopProfiles'],
     shop: ['shoppb.ShopService', 'ShopInfo', 'ShopInfo'],
     buy: ['shoppb.ShopService', 'BuyGoods', 'BuyGoods'],
@@ -68,15 +75,24 @@ const ROUTES: Record<string, [string, string, string, string?]> = {
     buyCan: ['mallpb.MallService', 'Purchase', 'Purchase', 'PurchaseResponse'],
 };
 
-async function rpc(route: string, input: any = {}, writing = false): Promise<any> {
+/**
+ * 牧场 RPC。`attribution` 可选：未显式声明的写请求仍走 currency-ledger 的静态方法映射
+ * （AnimalService.FeedAnimal → 「喂养动物」等），只有静态表里没有具体文案的动作
+ * （如 RanchLabService.ResearchAnimal 培育）才需要在这里显式传入，带出动物名/花费明细。
+ */
+async function rpc(route: string, input: any = {}, writing = false, attribution?: any): Promise<any> {
     const [service, method, type, replyType] = ROUTES[route];
     const request = types[`${type}Request`];
     const body = request.encode(request.fromObject(input)).finish();
     const context = getAmbientSendContext();
-    const reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, {
+    const options: any = {
         beforeSend: () => context?.check(`gamepb.${service}`, method) || null,
         onSent: () => { if (writing) context?.onSent(`gamepb.${service}`, method); },
-    });
+    };
+    if (attribution) {
+        options.ledgerAttribution = { ...attribution, method: `${String(service).split('.').pop()}.${method}` };
+    }
+    const reply = await network.sendMsgAsync(`gamepb.${service}`, method, body, options);
     return types[replyType || `${type}Reply`].decode(reply.body);
 }
 
