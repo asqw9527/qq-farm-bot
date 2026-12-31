@@ -70,6 +70,7 @@ const ranchSwitches = [
   ['ranch_sell', '自动出售产物'],
   ['ranch_market_organic_poop', '集市粑粑兑换有机化肥'],
   ['ranch_market_organic_pinecone', '集市松果兑换有机化肥'],
+  ['ranch_market_discount_pinecone', '集市只买折扣松果换化肥'],
   ['ranch_clean', '自动清理'],
   ['ranch_grass', '自动补充牧草'],
   ['ranch_grass_buy', '牧草不足时购买（金券）'],
@@ -77,13 +78,27 @@ const ranchSwitches = [
   ['ranch_feed_normal', '普通罐头', 'ranch_feed_normal_stage'],
   ['ranch_feed_organic', '有机罐头', 'ranch_feed_organic_stage'],
   ['ranch_lab_auto', '自动培育闪耀幼崽（消耗松果/点券）'],
+  ['ranch_shine_stock', '自动放养闪耀幼崽'],
   ['ranch_decor_place', '自动放置闪耀动物装扮'],
   ['ranch_decor_gift', '自动领取闪耀礼包'],
+  ['ranch_open_shiny_gift', '每日自动开启闪耀礼包'],
   ['ranch_task', '自动领取任务奖励'],
   ['ranch_illustrated', '自动领取图鉴奖励'],
   ['ranch_share', '每日分享礼包'],
   ['ranch_daily_benefit', '每日商城福利'],
 ] as const
+// 与后端 RANCH_OWN_ACTION_KEYS / RANCH_REWARD_ACTION_KEYS 保持一致：
+// 子开关必须同时满足牧场总开关、所属分组总开关和自身开关才生效。
+const ranchOwnKeys = new Set<string>([
+  'ranch_harvest', 'ranch_produce', 'ranch_buy', 'ranch_activate_shed', 'ranch_upgrade',
+  'ranch_sell', 'ranch_market_organic_poop', 'ranch_market_organic_pinecone',
+  'ranch_market_discount_pinecone', 'ranch_clean', 'ranch_grass', 'ranch_grass_buy',
+  'ranch_fill_cans', 'ranch_feed_normal', 'ranch_feed_organic', 'ranch_lab_auto',
+  'ranch_shine_stock', 'ranch_decor_place', 'ranch_decor_gift', 'ranch_open_shiny_gift',
+])
+const ranchRewardKeys = new Set<string>([
+  'ranch_task', 'ranch_illustrated', 'ranch_share', 'ranch_daily_benefit',
+])
 const ranchFriendSwitches = [
   ['ranch_friend_steal', '自动偷取产物'],
   ['ranch_friend_produce', '自动帮忙生产'],
@@ -124,6 +139,25 @@ const ranchFeedStages = [
               </p>
             </div>
           </div>
+          <div v-if="panel === 'automation'" class="mb-3 space-y-2">
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.ranch_enabled" label="开启牧场自动化总开关" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch
+                v-model="settings.automation.ranch_own_enabled"
+                label="开启自家牧场总开关"
+                :disabled="!settings.automation.ranch_enabled"
+              />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch
+                v-model="settings.automation.ranch_reward_enabled"
+                label="开启每日奖励总开关"
+                :disabled="!settings.automation.ranch_enabled"
+              />
+            </div>
+          </div>
           <div v-if="panel === 'automation'" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div
               v-for="[key, label, stageKey] in ranchSwitches"
@@ -131,7 +165,14 @@ const ranchFeedStages = [
               class="automation-setting-item"
               :class="{ 'ranch-feed-setting': stageKey }"
             >
-              <BaseSwitch v-model="settings.automation[key]" :label="stageKey ? `${label}喂养` : label" :disabled="key === 'ranch_grass_buy' && !settings.automation.ranch_grass" />
+              <BaseSwitch
+                v-model="settings.automation[key]"
+                :label="stageKey ? `${label}喂养` : label"
+                :disabled="!settings.automation.ranch_enabled
+                  || (ranchOwnKeys.has(key) && !settings.automation.ranch_own_enabled)
+                  || (ranchRewardKeys.has(key) && !settings.automation.ranch_reward_enabled)
+                  || (key === 'ranch_grass_buy' && !settings.automation.ranch_grass)"
+              />
               <BaseSelect
                 v-if="stageKey"
                 v-model="settings.automation[stageKey]"
@@ -139,14 +180,16 @@ const ranchFeedStages = [
                 :aria-label="`${label}使用时机`"
                 size="small"
                 :options="ranchFeedStages"
-                :disabled="!settings.automation[key]"
+                :disabled="!settings.automation.ranch_enabled
+                  || (ranchOwnKeys.has(key) && !settings.automation.ranch_own_enabled)
+                  || !settings.automation[key]"
               />
             </div>
             <div class="col-span-full text-xs text-gray-500 dark:text-gray-400">
               两种兑换可独立开启；松果按 8 小时、4 小时、1 小时兑换，粑粑按 4 小时、1 小时兑换。到访或货币到账后排队，登录、重连和日常巡查时核对集市状态。
             </div>
             <div class="automation-setting-item">
-              <BaseInput v-model.number="settings.automation.ranch_grass_threshold_percent" class="w-full" label="牧草余量不超过（%）时补充" type="number" min="1" max="100" step="1" :disabled="!settings.automation.ranch_grass" />
+              <BaseInput v-model.number="settings.automation.ranch_grass_threshold_percent" class="w-full" label="牧草余量不超过（%）时补充" type="number" min="1" max="100" step="1" :disabled="!settings.automation.ranch_enabled || !settings.automation.ranch_own_enabled || !settings.automation.ranch_grass" />
             </div>
             <div class="automation-setting-item">
               <BaseInput v-model.number="settings.automation.ranch_check_minutes" class="w-full" label="巡查间隔（分钟）" type="number" min="1" max="60" step="1" />
@@ -157,11 +200,11 @@ const ranchFeedStages = [
               好友互动
             </h4>
             <div class="automation-setting-item mb-2">
-              <BaseSwitch v-model="settings.automation.ranch_friend_enabled" label="开启好友牧场总开关" />
+              <BaseSwitch v-model="settings.automation.ranch_friend_enabled" label="开启好友牧场总开关" :disabled="!settings.automation.ranch_enabled" />
             </div>
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div v-for="[key, label] in ranchFriendSwitches" :key="key" class="automation-setting-item">
-                <BaseSwitch v-model="settings.automation[key]" :label="label" :disabled="!settings.automation.ranch_friend_enabled" />
+                <BaseSwitch v-model="settings.automation[key]" :label="label" :disabled="!settings.automation.ranch_enabled || !settings.automation.ranch_friend_enabled" />
               </div>
             </div>
           </div>

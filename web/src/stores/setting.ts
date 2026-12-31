@@ -32,6 +32,9 @@ export interface AutomationConfig {
   yishu_scan_interval_minutes?: number
   yishu_sell_min_count?: number
   yishu_sell_after_time?: string
+  ranch_enabled?: boolean
+  ranch_own_enabled?: boolean
+  ranch_reward_enabled?: boolean
   ranch_harvest?: boolean
   ranch_produce?: boolean
   ranch_buy?: boolean
@@ -41,6 +44,7 @@ export interface AutomationConfig {
   ranch_market_organic?: boolean
   ranch_market_organic_poop?: boolean
   ranch_market_organic_pinecone?: boolean
+  ranch_market_discount_pinecone?: boolean
   ranch_grass?: boolean
   ranch_grass_buy?: boolean
   ranch_grass_threshold_percent?: number
@@ -50,8 +54,10 @@ export interface AutomationConfig {
   ranch_feed_organic?: boolean
   ranch_feed_organic_stage?: RanchFeedStage
   ranch_lab_auto?: boolean
+  ranch_shine_stock?: boolean
   ranch_decor_place?: boolean
   ranch_decor_gift?: boolean
+  ranch_open_shiny_gift?: boolean
   ranch_clean?: boolean
   ranch_friend_enabled?: boolean
   ranch_stroke?: boolean
