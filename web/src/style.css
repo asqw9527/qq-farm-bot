@@ -101,6 +101,24 @@ textarea * {
   --glass-muted: var(--ui-muted);
   --glass-shadow: var(--ui-shadow-lg);
 
+  /* 餐厅与概览页语义令牌：以本地主题变量兜底，保证深浅主题与本地配色一致。 */
+  --text-1: var(--ui-ink);
+  --text-2: var(--ui-muted);
+  --surface-1: var(--ui-surface);
+  --surface-2: var(--ui-surface-soft);
+  --surface-3: var(--ui-surface-strong);
+  --surface-inset: var(--ui-bg-soft);
+  --surface-border: var(--ui-border);
+  --surface-border-strong: var(--ui-border-strong);
+  --success: var(--ui-primary);
+  --danger: var(--ui-danger);
+  --r-lg: var(--ui-radius-card);
+  --shadow-1: var(--ui-shadow-sm);
+  --theme-gradient: linear-gradient(135deg, var(--theme-primary) 0%, var(--theme-secondary) 100%);
+  --on-primary: #ffffff;
+  --ov-exp-from: var(--ui-primary);
+  --ov-exp-to: var(--ui-teal);
+
   /* 字重令牌：组件统一写 var(--fw-600) 这类形式，深色主题整体减 40。 */
   --fw-300: 300;
   --fw-400: 400;
@@ -256,6 +274,8 @@ textarea * {
   --ui-bg-glow-2: rgba(130, 182, 214, 0.035);
   --chrome-bg: color-mix(in srgb, var(--ui-bg) 94%, transparent);
   --ui-table-head: #242a32;
+  /* 深色模式渐变按钮使用亮色主色，文字改用深色保证对比度。 */
+  --on-primary: #0b0e13;
 }
 
 .dark :is(.n-input, .n-input-number, .n-base-selection) {
