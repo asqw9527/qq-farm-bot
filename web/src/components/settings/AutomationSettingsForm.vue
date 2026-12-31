@@ -7,6 +7,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import { RANCH_LAB_COUPON_LIMIT_MAX, RANCH_LAB_PLAN_OPTIONS } from '@/utils/ranch'
 import HourInput from '@/components/ui/HourInput.vue'
 import RanchCubPriority from './RanchCubPriority.vue'
 
@@ -25,12 +26,12 @@ export type AutomationSettingsFormModel = Pick<
   | 'autoAcceptHarvestStealSteal'
 > & { emailClaimHour: number | string }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   inRanch?: boolean
   panel?: 'automation' | 'strategy'
   /** 页面级统一保存时隐藏表单自带的底部按钮。 */
   hideSave?: boolean
-  ranchAnimalOptions?: Array<{ value: number, label: string, kind: string }>
+  ranchAnimalOptions?: Array<{ value: number, label: string, kind: string, shine?: boolean }>
   ranchAnimalOptionsLoading?: boolean
   ranchAnimalOptionsError?: string
   accountId?: string
@@ -119,6 +120,31 @@ const ranchFeedStages = [
   { label: '成长期 · 加速到生产期', value: 'to_production' },
   { label: '成熟期 · 距收获 10 分钟内', value: 'near_harvest' },
 ]
+// 培育所只能培育带闪耀基因的动物；选项来自 /api/ranch/automation-options 的 shine 标记。
+const ranchLabAnimalOptions = computed(() => (props.ranchAnimalOptions || []).filter(item => item.shine))
+const ranchLabPlanHint = computed(() => RANCH_LAB_PLAN_OPTIONS.find(item => item.value === settings.value.automation.ranch_lab_plan)?.desc || RANCH_LAB_PLAN_OPTIONS[0]?.desc || '')
+const ranchLabSelectedIds = computed(() => {
+  const saved = settings.value.automation.ranch_lab_animals
+  const allIds = ranchLabAnimalOptions.value.map(item => item.value)
+  return Array.isArray(saved) && saved.length ? saved.map(Number).filter(id => allIds.includes(id)) : allIds
+})
+const ranchLabNeedsAnimal = computed(() => settings.value.automation.ranch_lab_plan === 'fixed')
+const ranchLabFixedOptions = computed(() => [
+  { label: '请选择可培育的闪耀动物', value: 0 },
+  ...ranchLabAnimalOptions.value.map(item => ({ label: item.label, value: item.value })),
+])
+
+/** 补图鉴模式下至少保留一只参与动物；全选时规范化为空数组（后端语义：全部）。 */
+function setRanchLabAnimal(id: number, enabled: boolean) {
+  const allIds = ranchLabAnimalOptions.value.map(item => item.value)
+  const next = new Set(ranchLabSelectedIds.value)
+  if (enabled)
+    next.add(id)
+  else if (next.size > 1)
+    next.delete(id)
+  const selected = allIds.filter(value => next.has(value))
+  settings.value.automation.ranch_lab_animals = selected.length === allIds.length ? [] : selected
+}
 </script>
 
 <template>
@@ -229,6 +255,128 @@ const ranchFeedStages = [
                 <BaseSelect v-model="settings.automation.ranch_shed_animal" label="棚 · 指定动物" :options="[{ value: 0, label: '不购买' }, ...ranchAnimalOptions.filter(animal => animal.kind === '棚')]" />
               </template>
             </template>
+          </div>
+          <div v-if="panel === 'strategy'" class="mt-4 space-y-3 border-t pt-4 dark:border-gray-700">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h4 class="text-sm text-gray-900 font-bold dark:text-gray-100">
+                  自动培育闪耀幼崽（培育所策略）
+                </h4>
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[0.6875rem] text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Beta</span>
+              </div>
+              <p class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">
+                目标：把选中的动物五色都培育到极曜。色系和档位要成熟收获后才揭晓，结果是随机的；需在上方日常牧场开启「自动培育闪耀幼崽」后才会执行。
+              </p>
+            </div>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="space-y-1">
+                <BaseSelect
+                  v-model="settings.automation.ranch_lab_plan"
+                  label="怎么培育"
+                  :options="RANCH_LAB_PLAN_OPTIONS"
+                  :disabled="saving"
+                />
+                <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                  {{ ranchLabPlanHint }}
+                </p>
+              </div>
+              <div class="space-y-2">
+                <div class="automation-setting-item justify-between gap-4">
+                  <div class="min-w-0">
+                    <div class="text-sm text-gray-800 font-medium leading-5 dark:text-gray-200">
+                      松果用完后允许用点券
+                    </div>
+                    <p class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">
+                      每周一、周五刷新。每次先用松果（1000 个）；松果次数用完后才会用点券（30 点券）。每次培育还要扣金券，不花钻石。
+                    </p>
+                  </div>
+                  <BaseSwitch
+                    v-model="settings.automation.ranch_lab_allow_coupon"
+                    class="shrink-0"
+                    :disabled="saving"
+                    aria-label="松果用完后允许用点券"
+                  />
+                </div>
+                <BaseInput
+                  v-model.number="settings.automation.ranch_lab_coupon_limit"
+                  label="每周最多用点券几次"
+                  type="number"
+                  :min="0"
+                  :max="RANCH_LAB_COUPON_LIMIT_MAX"
+                  step="1"
+                  :disabled="saving || settings.automation.ranch_lab_allow_coupon !== true"
+                />
+                <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                  填 0 等于不用点券；最多填 {{ RANCH_LAB_COUPON_LIMIT_MAX }}。
+                </p>
+              </div>
+            </div>
+
+            <div v-if="settings.automation.ranch_lab_plan === 'illustrated'" class="space-y-2">
+              <div class="text-sm text-gray-700 font-medium dark:text-gray-300">
+                培育哪些动物
+              </div>
+              <p v-if="ranchAnimalOptionsLoading" class="text-xs text-gray-500 dark:text-gray-400" role="status">
+                正在读取闪耀动物选项…
+              </p>
+              <p v-else-if="ranchAnimalOptionsError" class="text-xs text-red-600 dark:text-red-400" role="alert">
+                {{ ranchAnimalOptionsError }}
+              </p>
+              <div v-else-if="ranchLabAnimalOptions.length" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  v-for="animal in ranchLabAnimalOptions"
+                  :key="animal.value"
+                  class="automation-setting-item justify-between gap-3"
+                >
+                  <div class="min-w-0">
+                    <div class="text-sm text-gray-800 font-medium dark:text-gray-200">
+                      {{ animal.label }}
+                    </div>
+                    <div class="text-xs text-gray-500 dark:text-gray-400">
+                      {{ ranchLabSelectedIds.includes(animal.value) ? '会培育' : '不培育' }}
+                    </div>
+                  </div>
+                  <BaseSwitch
+                    :model-value="ranchLabSelectedIds.includes(animal.value)"
+                    class="shrink-0"
+                    :disabled="saving || (ranchLabSelectedIds.includes(animal.value) && ranchLabSelectedIds.length <= 1)"
+                    :aria-label="`是否培育：${animal.label}`"
+                    @update:model-value="setRanchLabAnimal(animal.value, !!$event)"
+                  />
+                </div>
+              </div>
+              <p v-else class="text-xs text-amber-600 leading-5 dark:text-amber-400">
+                动物清单未加载成功，暂无法选择；请刷新或重新进入牧场策略页。
+              </p>
+              <p v-if="ranchLabAnimalOptions.length" class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                至少留一只。全部勾选就是全部闪耀动物都培育；没解锁的会等解锁后再继续。勾选的动物五色都极曜后才会停止。
+              </p>
+            </div>
+
+            <div v-if="ranchLabNeedsAnimal" class="space-y-1 sm:max-w-md">
+              <BaseSelect
+                v-model="settings.automation.ranch_lab_animal"
+                label="固定培育的动物"
+                placeholder="请选择可培育的闪耀动物"
+                :options="ranchLabFixedOptions"
+                :disabled="saving"
+              />
+              <p class="text-xs text-gray-500 leading-5 dark:text-gray-400">
+                一直培育这只，直到本周次数用完或材料不足；不看图鉴目标。未选择或尚未解锁时不培育。
+              </p>
+            </div>
+
+            <div class="border border-gray-100 rounded-lg bg-gray-50/70 p-3 space-y-1 text-xs text-gray-500 leading-5 dark:border-gray-700 dark:bg-gray-900/25 dark:text-gray-400">
+              <p>
+                怎么选：补全极曜图鉴时每次培育后重新看图鉴，优先选离极曜最远的那只；一样远时先选便宜的。改了方案、动物或点券设置会马上按新设置重新判断。
+              </p>
+              <p>
+                怎么更新图鉴：闪耀幼崽要放养、成熟并收获后才会记录；建议同时开启「自动收获」和「自动放养闪耀幼崽」。
+              </p>
+              <p>
+                和补栏的关系：开启自动放养后，闪耀幼崽先占空位，普通补栏（包括巨大图鉴）会让路；关闭时旧的「按背包库存」仍可能放养闪耀幼崽。
+              </p>
+            </div>
           </div>
           <RanchCubPriority
             v-if="panel === 'strategy' && settings.automation.ranch_strategy === 'bag_priority'"

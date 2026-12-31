@@ -14,7 +14,9 @@ import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import { useAccountStore } from '@/stores/account'
 import { useToastStore } from '@/stores/toast'
 
-/** 餐厅策略设置：按业务分组显示餐厅自动化开关、手动操作与自动化日志。由账号设置卡片统一保存。 */
+/** 餐厅策略设置：按业务分组显示餐厅自动化开关、手动操作与自动化日志。挂在设置 → 自动控制页，复用该页保存流程。 */
+const props = withDefaults(defineProps<{ saving?: boolean }>(), { saving: false })
+const emit = defineEmits<{ save: [] }>()
 const model = defineModel<Record<string, any>>({ required: true })
 const { currentAccountId, currentAccount } = storeToRefs(useAccountStore())
 const toast = useToastStore()
@@ -30,9 +32,8 @@ const settingsLoading = ref(false)
 const error = ref('')
 const pendingSave = ref(false)
 const revision = ref(0)
-const saving = ref(false)
 const running = ref(false)
-const busy = computed(() => saving.value || running.value)
+const busy = computed(() => props.saving || running.value)
 const dirty = computed(() => false)
 const changed = computed<string[]>(() => [])
 const validation = computed(() => {
@@ -201,10 +202,12 @@ function toggleHireRole(role: number, checked: boolean) {
   else next.delete(role)
   model.value.restaurant_hire_roles = [1, 2, 3].filter(r => next.has(r))
 }
-function reset() { /* 由账号设置卡片统一保存或撤销 */ }
-async function load() { /* 由账号设置卡片统一读取 */ }
-async function save() {
-  toast.info('请在账号设置中点击保存修改')
+function reset() { /* 跟随自动控制页统一保存，不单独撤销 */ }
+async function load() { /* 跟随自动控制页统一读取 */ }
+function save() {
+  if (busy.value || validation.value)
+    return
+  emit('save')
 }
 
 async function runAutomation() {
@@ -289,7 +292,7 @@ async function runAutomation() {
           <BaseButton variant="secondary" size="sm" :loading="running" :disabled="busy || dirty || pendingSave || !connected || !automation.restaurant_auto_enabled || !!validation" @click="runAutomation">
             立即执行一轮自动化
           </BaseButton>
-          <BaseButton variant="primary" size="sm" :loading="saving" :disabled="busy || !dirty || !!validation" @click="save">
+          <BaseButton variant="primary" size="sm" :loading="props.saving" :disabled="busy || !!validation" @click="save">
             保存餐厅策略
           </BaseButton>
         </div>
@@ -391,7 +394,7 @@ async function runAutomation() {
         <BaseButton variant="secondary" size="sm" :disabled="busy" @click="reset">
           撤销修改
         </BaseButton>
-        <BaseButton size="sm" :disabled="busy || !!validation" :loading="saving" @click="save">
+        <BaseButton size="sm" :disabled="busy || !!validation" :loading="props.saving" @click="save">
           保存修改
         </BaseButton>
       </div>

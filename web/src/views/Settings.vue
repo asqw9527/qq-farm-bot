@@ -17,6 +17,7 @@ import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
 import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
+import RestaurantStrategyPanel from '@/components/settings/RestaurantStrategyPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -51,8 +52,8 @@ const toast = useToastStore()
 type SettingsTab = 'account' | 'account-config' | 'strategy' | 'automation' | 'system'
 const storedTab = localStorage.getItem('settings-active-tab')
 const settingsTabKeys: SettingsTab[] = ['account', 'account-config', 'strategy', 'automation', 'system']
-// 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号、账号功能设置与系统。
-const ranchTabKeys: SettingsTab[] = ['account', 'account-config', 'system']
+// 牧场的自动化与养殖策略统一在「牧场策略」页，设置页只保留账号与系统；餐厅策略并入农场自动控制页。
+const ranchTabKeys: SettingsTab[] = ['account', 'system']
 // 系统设置对所有角色可见：管理员看到全部设置，普通用户仅能修改自己的账号密码。
 const isAdmin = computed(() => userStore.isAdmin)
 const allowedTabKeys = computed<SettingsTab[]>(() => {
@@ -1960,7 +1961,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 策略设置 -->
-        <!-- 账号功能设置：404 模块卡片入口，包含餐厅策略配置 -->
+        <!-- 账号功能设置：保留种植/施肥/好友/偷菜/商人/稀有商店/活动模块；餐厅与牧场已分别迁出 -->
         <div v-else-if="activeTab === 'account-config'" class="space-y-4">
           <AccountFeatureSettings
             v-model:strategy="localStrategySettings"
@@ -2256,6 +2257,13 @@ onBeforeUnmount(() => {
             :in-ranch="inRanch"
             :fertilizer-land-type-options="fertilizerLandTypeOptions"
             :fertilizer-options="fertilizerOptions"
+            @save="saveAutomationSettings"
+          />
+
+          <RestaurantStrategyPanel
+            v-if="!inRanch && currentAccountId && loadedAccountId === currentAccountId"
+            v-model="localAutomationSettings.automation"
+            :saving="automationSaving"
             @save="saveAutomationSettings"
           />
         </div>

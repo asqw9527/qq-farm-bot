@@ -54,6 +54,11 @@ export interface AutomationConfig {
   ranch_feed_organic?: boolean
   ranch_feed_organic_stage?: RanchFeedStage
   ranch_lab_auto?: boolean
+  ranch_lab_plan?: 'illustrated' | 'fixed'
+  ranch_lab_allow_coupon?: boolean
+  ranch_lab_coupon_limit?: number
+  ranch_lab_animals?: number[]
+  ranch_lab_animal?: number
   ranch_shine_stock?: boolean
   ranch_decor_place?: boolean
   ranch_decor_gift?: boolean
