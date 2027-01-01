@@ -23,6 +23,7 @@ const { TRAFFIC_STATS_LOG_INTERVAL_MS, createTrafficMeter } = require('./traffic
 const { createStallProbe } = require('./stall-probe');
 const { readSocketQueues } = require('./tcp-queue');
 const {
+    GATEWAY_STALL_PENDING_MS,
     LOW_PRIORITY_IDLE_POLL_MS,
     LOW_PRIORITY_IDLE_WAIT_MAX_MS,
     LOW_PRIORITY_QUEUE_WAIT_MS,
@@ -48,7 +49,20 @@ type RequestPriority = 'low' | 'normal' | 'high';
 type RequestClass = 'critical' | 'foreground' | 'farm' | 'friend' | 'background';
 type CriticalLane = 'heartbeat' | 'ace';
 
+interface RpcStamp {
+    seq: number;
+    method: string;
+    at: number;
+}
+
 interface ConnectionContext {
+    recentSends: RpcStamp[];
+    lastReply?: RpcStamp;
+    lastSuccess?: RpcStamp;
+    /** 请求超时且此后没有匹配回包时为 true：只放行关键通道，避免继续把网关压到心跳全漏。 */
+    awaitingGatewayReply: boolean;
+    /** 所有出站帧共用一条写入链：加密、分配序号、socket.send 必须保持同一顺序。 */
+    writeTail?: Promise<void>;
     id: number;
     socket: WebSocket;
     phase: ConnectionPhase;
@@ -90,6 +104,7 @@ interface PendingRequest {
     serviceName?: string;
     methodName?: string;
     startedMono?: number;
+    sent?: RpcStamp;
     requestClass: RequestClass;
     criticalLane?: CriticalLane;
     ledgerAttribution?: LedgerAttributionHint;
@@ -205,6 +220,7 @@ interface GatewayLoad {
     foregroundPending: number;
     backgroundPending: number;
     heartbeatMisses: number;
+    awaitingGatewayReply: boolean;
     oldestPendingAgeMs: number;
 }
 
@@ -230,6 +246,7 @@ function getGatewayLoad(): GatewayLoad {
         foregroundPending: pendingClassCount('foreground'),
         backgroundPending: pendingClassCount('background'),
         heartbeatMisses: heartbeatMonitor.getMissCount(),
+        awaitingGatewayReply: !!currentConnection?.awaitingGatewayReply,
         oldestPendingAgeMs: oldestPendingAgeMs(),
     };
 }
@@ -278,8 +295,6 @@ function drainRequestQueue(): void {
             continue;
         }
 
-        const seq = clientSeq;
-        request.seq = seq;
         const pending: PendingRequest | undefined = request.expectReply ? {
             serviceName: request.serviceName,
             methodName: request.methodName,
@@ -304,11 +319,11 @@ function drainRequestQueue(): void {
                 }
                 return;
             }
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, new Error(`发送失败: ${request.methodName}`));
             drainRequestQueue();
         }).catch((error: any) => {
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, error instanceof Error ? error : new Error(String(error)));
             drainRequestQueue();
         });
@@ -354,6 +369,14 @@ function formatBytes(bytes: number): string {
     if (n < 1024) return `${n}B`;
     if (n < 1024 * 1024) return `${Math.round(n / 1024)}KB`;
     return `${(n / 1024 / 1024).toFixed(1)}MB`;
+}
+
+// 只记发送顺序、方法、序号和单调时间，绝不保存请求体、返回内容或登录参数。
+function describeRpcHistory(context: ConnectionContext, limit = 8): string {
+    const now = performance.now();
+    const describe = (rpc?: RpcStamp) => rpc
+        ? `${rpc.method}#${rpc.seq}(${formatLatency(now - rpc.at)}前)` : '无';
+    return `最后成功回包 ${describe(context.lastSuccess)} · 近期发送 ${(context.recentSends ?? []).slice(-limit).map(describe).join(' → ') || '无'}`;
 }
 
 function describePendingRequests(): string {
@@ -461,60 +484,80 @@ async function fetchUserSettings(): Promise<void> {
 }
 
 // ============ 消息编解码 ============
-async function encodeMsg(serviceName: string, methodName: string, bodyBytes: Buffer, clientSeqValue: number): Promise<Buffer> {
-    let finalBody = bodyBytes || Buffer.alloc(0);
-    if (finalBody.length > 0) {
-        finalBody = await cryptoWasm.encryptBuffer(finalBody);
-    }
-    const msg = types.GateMessage.create({
-        meta: {
-            service_name: serviceName,
-            method_name: methodName,
-            message_type: 1,
-            client_seq: toLong(clientSeqValue),
-            server_seq: toLong(serverSeq),
-        },
-        body: finalBody,
-        token: gatewayTokens.next(),
-    });
-    return types.GateMessage.encode(msg).finish();
-}
-
 function isCurrentConnection(context: ConnectionContext): boolean {
     return currentConnection === context && ws === context.socket && !context.finalized;
 }
 
-async function sendMsg(context: ConnectionContext, serviceName: string, methodName: string, bodyBytes: Buffer, pending?: PendingRequest, hooks?: Pick<SendMsgOptions, 'beforeSend' | 'onSent'>): Promise<boolean> {
+async function sendMsg(
+    context: ConnectionContext,
+    serviceName: string,
+    methodName: string,
+    bodyBytes: Buffer,
+    pending?: PendingRequest,
+    hooks?: Pick<SendMsgOptions, 'beforeSend' | 'onSent'> & { settled?: boolean; seq?: number | null },
+): Promise<boolean> {
     if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
         log('系统', '[WS] 连接未打开');
         return false;
     }
-    const seq = clientSeq;
-    clientSeq += 1;
-    // 加密前登记在途请求，确保排队器能准确计算并发槽位。
-    if (pending) pendingCallbacks.set(seq, pending);
-    const encoded = await encodeMsg(serviceName, methodName, bodyBytes, seq);
-    if (pending && pendingCallbacks.get(seq) !== pending) return false;
-    if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
-        if (pending) {
-            pendingCallbacks.delete(seq);
-            pending.callback(new Error(`连接未打开: ${methodName}`));
+    // 所有出站帧共用一条写入链：加密、分配 client_seq、socket.send 必须按同一顺序完成。
+    // 否则并发请求（或空包请求）会抢在慢加密请求前发出，产生乱序/跳号，导致网关静默丢弃整条连接。
+    const write = async (): Promise<boolean> => {
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            log('系统', '[WS] 连接未打开');
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
         }
-        return false;
-    }
-    const blocked = hooks?.beforeSend?.();
-    if (blocked) throw blocked;
-    try {
-        context.socket.send(encoded);
-        hooks?.onSent?.();
-    } catch (err: any) {
-        if (pending) {
-            pendingCallbacks.delete(seq);
-            pending.callback(err);
+        const blocked = hooks?.beforeSend?.();
+        if (blocked) throw blocked;
+        let finalBody = bodyBytes || Buffer.alloc(0);
+        if (finalBody.length > 0) finalBody = await cryptoWasm.encryptBuffer(finalBody);
+        // 加密期间若请求已超时/被取消，直接放弃，不占用也不跳过 client_seq。
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
         }
-        return false;
-    }
-    return true;
+        const seq = clientSeq;
+        const msg = types.GateMessage.create({
+            meta: {
+                service_name: serviceName,
+                method_name: methodName,
+                message_type: 1,
+                client_seq: toLong(seq),
+                server_seq: toLong(serverSeq),
+            },
+            body: finalBody,
+            token: gatewayTokens.next(),
+        });
+        const encoded = types.GateMessage.encode(msg).finish();
+        if (pending) pendingCallbacks.set(seq, pending);
+        if (hooks) hooks.seq = seq;
+        try {
+            context.socket.send(encoded);
+            // 只有真正写入 socket 才推进序号，取消/被守卫拦截/失败的请求不会留下跳号。
+            clientSeq = seq + 1;
+            const at = performance.now();
+            // 调试入口允许自定义方法名，限制格式与长度，避免任意文本进入诊断记录。
+            const method = /^[a-z_]\w{0,79}$/i.test(methodName) ? methodName : 'unknown';
+            const sent = { seq, method, at };
+            if (pending) pending.sent = sent;
+            context.recentSends.push(sent);
+            if (context.recentSends.length > 32) context.recentSends.shift();
+            hooks?.onSent?.();
+        } catch (err: any) {
+            if (pending) {
+                pendingCallbacks.delete(seq);
+                pending.callback(err);
+            }
+            return false;
+        }
+        return true;
+    };
+    const result = (context.writeTail || Promise.resolve()).then(write, write);
+    context.writeTail = result.then(() => {}, () => {});
+    return result;
 }
 
 /** Promise 版发送 */
@@ -576,7 +619,15 @@ function sendMsgAsync(serviceName: string, methodName: string, bodyBytes: Buffer
         };
         requestQueue.push(request);
         networkScheduler.setTimeoutTask(request.timeoutKey, timeoutMs, () => {
-            if (request.seq !== null) pendingCallbacks.delete(request.seq);
+            if (request.seq !== null) {
+                const sentAt = pendingCallbacks.get(request.seq)?.sent?.at;
+                pendingCallbacks.delete(request.seq);
+                // 超时出队后最老在途年龄会归零。没有新回包时保持退避，避免在首次心跳超时前又发一轮。
+                if (sentAt !== undefined && performance.now() - sentAt >= GATEWAY_STALL_PENDING_MS
+                    && (!request.context.lastReply || request.context.lastReply.at < sentAt)) {
+                    request.context.awaitingGatewayReply = true;
+                }
+            }
             const index = requestQueue.indexOf(request);
             if (index >= 0) requestQueue.splice(index, 1);
             const stage = request.seq === null ? 'queued' : 'pending';
@@ -718,6 +769,13 @@ function handleMessage(data: Buffer): void {
 
             if (pending) {
                 pendingCallbacks.delete(clientSeqVal);
+                // 只有匹配在途请求的响应能证明网关仍处理 RPC，不能被推送、Pong 或迟到的旧包解除退避。
+                if (currentConnection) {
+                    const reply = { seq: clientSeqVal, method: pending.sent?.method || 'unknown', at: performance.now() };
+                    currentConnection.lastReply = reply;
+                    if (errorCode === 0) currentConnection.lastSuccess = reply;
+                    currentConnection.awaitingGatewayReply = false;
+                }
                 if (errorCode === 0) rememberCompletedRequest(pending);
                 if (errorCode !== 0) {
                     pending.callback(new GatewayError(meta));
@@ -1300,7 +1358,7 @@ function startHeartbeat(context: ConnectionContext): void {
                 `心跳未响应 · miss ${failure.misses}/${MAX_HEARTBEAT_MISSES}`
                 + ` · 心跳静默 ${Math.round(heartbeatSilenceMs / 1000)}s · 入站静默 ${Math.round(inboundSilenceMs / 1000)}s`
                 + ` · 在途 ${pendingCallbacks.size} · 排队 ${requestQueue.length}`
-                + ` · 在途明细 ${describePendingRequests()}`
+                + ` · 在途明细 ${describePendingRequests()}${failure.misses === 1 ? ` · ${describeRpcHistory(context)}` : ''}`
                 + ` · 近60s ${trafficMeter.formatWindow(60000)} · ${formatTcpSnapshot(context.socket)}`,
                 { gid: userState.gid },
             );
@@ -1310,6 +1368,7 @@ function startHeartbeat(context: ConnectionContext): void {
             finalizeConnection(context, {
                 source: 'heartbeat_timeout',
                 reason: `${Math.round(inboundSilenceMs / 1000)}s 无入站数据 · 连续 ${failure.misses} 次心跳失败`
+                    + ` · ${describeRpcHistory(context)}`
                     + ` · 掉线前 60s 流量 ${trafficMeter.formatWindow(60000)}`
                     + ` · 停顿 ${stallProbe.summary()} · ${formatTcpSnapshot(context.socket)}`,
             });
@@ -1344,6 +1403,8 @@ function getConnectionDiagnostics(context: ConnectionContext | null) {
         onlineAgeMs: context?.onlineMono !== undefined ? Math.max(0, performance.now() - context.onlineMono) : 0,
         heartbeat: context?.heartbeat ? { ...context.heartbeat } : null,
         ...getGatewayLoad(),
+        rpcHistory: context ? describeRpcHistory(context, 32) : '',
+        lastReplyAgeMs: context?.lastReply ? Math.round(performance.now() - context.lastReply.at) : null,
         lastInboundAgeMs: silence.inboundMs,
         lastHeartbeatAgeMs: silence.heartbeatMs,
         heartbeatMissCount: heartbeatMonitor.getMissCount(),
@@ -1446,6 +1507,8 @@ function connect(code: string | null, onLoginSuccess?: () => void): void {
     });
     const context: ConnectionContext = {
         id: nextConnectionId++,
+        recentSends: [],
+        awaitingGatewayReply: false,
         socket,
         phase: 'connecting',
         intentionalClose: false,

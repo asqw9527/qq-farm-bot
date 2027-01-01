@@ -352,6 +352,7 @@ function describeGatewayStall(load: any): string {
     const parts: string[] = [];
     const misses = Number(load && load.heartbeatMisses) || 0;
     const oldest = Number(load && load.oldestPendingAgeMs) || 0;
+    if (load?.awaitingGatewayReply) parts.push('请求超时后尚无回包');
     if (misses > 0) parts.push(`心跳漏 ${misses} 次`);
     if (oldest > 0) parts.push(`最老在途 ${(oldest / 1000).toFixed(1)}s`);
     // 与 network 层日志同一套措辞：「在途 / 排队」两个词不要在同一个面板里换三种写法。
@@ -1360,6 +1361,7 @@ function syncStatus(force: boolean = false): void {
 
     const limits = require('../services/friend').getOperationLimits();
     const fullStats = require('../services/stats').getStats(statusData, userState, connected, limits);
+    fullStats.connection.gatewayBackoff = connected && !isGatewayHealthyForBusiness(getGatewayLoad());
     const nowMs = Date.now();
     const farmRemainSec = Math.max(0, Math.ceil((Number(nextFarmRunAt || 0) - nowMs) / 1000));
     const friendRemainSec = Math.max(0, Math.ceil((Number(nextFriendRunAt || 0) - nowMs) / 1000));
