@@ -271,7 +271,7 @@ function setRanchLabAnimal(id: number, enabled: boolean) {
                 <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[0.6875rem] text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">Beta</span>
               </div>
               <p class="mt-1 text-xs text-gray-500 leading-5 dark:text-gray-400">
-                目标：把选中的动物五色都培育到极曜。色系和档位要成熟收获后才揭晓，结果是随机的；需在上方日常牧场开启「自动培育闪耀幼崽」后才会执行。
+                目标：把选中的动物五色都培育到极曜。色系和档位要成熟收获后才揭晓，结果是随机的；需在「日常牧场」开启「自动培育闪耀幼崽」后才会执行。
               </p>
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -288,6 +288,9 @@ async function runAutomation() {
           间隔 1–60 分钟，默认 30 分钟。每日上限 0 表示不限，按账号时区重置。
           立即执行沿用已保存的开关和预算，手动单项操作不计入预算。
         </p>
+        <p v-if="validation" class="mt-2 text-xs text-red-600 dark:text-red-400" role="alert">
+          {{ validation }}
+        </p>
         <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
           <BaseButton variant="secondary" size="sm" :loading="running" :disabled="busy || dirty || pendingSave || !connected || !automation.restaurant_auto_enabled || !!validation" @click="runAutomation">
             立即执行一轮自动化
