@@ -36,7 +36,7 @@ const { currentAccountConnected } = storeToRefs(useStatusStore())
 const { settings, loading: settingsLoading, loadedAccountId } = storeToRefs(settingStore)
 
 const model = ref<any>({})
-const ranchAnimalOptions = ref<Array<{ value: number, label: string, kind: string }>>([])
+const ranchAnimalOptions = ref<Array<{ value: number, label: string, kind: string, shine?: boolean }>>([])
 const animalOptionsLoading = ref(false)
 const animalOptionsError = ref('')
 const saving = ref(false)

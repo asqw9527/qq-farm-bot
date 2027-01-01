@@ -7,7 +7,6 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
-import { RANCH_LAB_COUPON_LIMIT_MAX, RANCH_LAB_PLAN_OPTIONS } from '@/utils/ranch'
 import HourInput from '@/components/ui/HourInput.vue'
 import RanchCubPriority from './RanchCubPriority.vue'
 
@@ -120,6 +119,13 @@ const ranchFeedStages = [
   { label: '成长期 · 加速到生产期', value: 'to_production' },
   { label: '成熟期 · 距收获 10 分钟内', value: 'near_harvest' },
 ]
+/** 培育所自动培育方案，与后端 RANCH_LAB_PLANS 一一对应。 */
+const RANCH_LAB_PLAN_OPTIONS = [
+  { value: 'illustrated', label: '补全极曜图鉴', desc: '自动选最落后的已选动物；五色全部极曜就停止。' },
+  { value: 'fixed', label: '固定培育一种动物', desc: '只培育指定动物；本周次数用完或材料不足才停止。' },
+]
+/** 每周点券培育次数上限，与服务端点券培育次数上限一致。 */
+const RANCH_LAB_COUPON_LIMIT_MAX = 3
 // 培育所只能培育带闪耀基因的动物；选项来自 /api/ranch/automation-options 的 shine 标记。
 const ranchLabAnimalOptions = computed(() => (props.ranchAnimalOptions || []).filter(item => item.shine))
 const ranchLabPlanHint = computed(() => RANCH_LAB_PLAN_OPTIONS.find(item => item.value === settings.value.automation.ranch_lab_plan)?.desc || RANCH_LAB_PLAN_OPTIONS[0]?.desc || '')
